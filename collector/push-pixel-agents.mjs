@@ -31,6 +31,7 @@ import { INGEST_TICKET_PATH, isIngestTicket, parseIngestOrdering } from "../shar
 export const OPENCLAW_TIMEOUT_MS = 10_000;
 export const INGEST_TIMEOUT_MS = 10_000;
 const TICKET_TIMEOUT_MS = 4_000;
+const ORDERED_REPLY_MAX_BYTES = 4_096;
 
 function parseArgs(argv) {
   const args = { dryRun: false };
@@ -75,6 +76,7 @@ export function fetchOpenClawSessions({
   env = process.env,
   execFile = execFileSync,
   timeoutMs = OPENCLAW_TIMEOUT_MS,
+  quietStderr = false,
 }) {
   const childEnv = { ...env };
   delete childEnv.PIXEL_INGEST_TOKEN;
@@ -91,6 +93,8 @@ export function fetchOpenClawSessions({
     timeout: timeoutMs,
     killSignal: "SIGKILL",
     env: childEnv,
+    // With default stdio, execFileSync forwards the child's stderr even on success.
+    ...(quietStderr && { stdio: ["pipe", "pipe", "ignore"] }),
   });
 
   const data = JSON.parse(raw);
@@ -124,10 +128,28 @@ async function requestOrderedJson({ endpoint, ingestToken, fetchImpl, timeoutMs,
     void response.body?.cancel().catch(() => {});
     throw new Error(`Ingest ${phase} request failed (${response.status})`);
   }
+  const reader = response.body?.getReader();
+  if (!reader) throw failure();
+  const body = new Uint8Array(ORDERED_REPLY_MAX_BYTES);
+  let length = 0;
   try {
-    return await response.json();
-  } catch {
-    throw failure();
+    for (;;) {
+      const { done, value } = await reader.read().catch(() => { throw failure(); });
+      if (done) break;
+      if (length + value.byteLength > body.length) {
+        void reader.cancel().catch(() => {});
+        throw new Error(`Ingest ${phase} response exceeds ${body.length} bytes`);
+      }
+      body.set(value, length);
+      length += value.byteLength;
+    }
+    try {
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body.subarray(0, length)));
+    } catch {
+      throw failure();
+    }
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -213,7 +235,7 @@ export async function runCollector({
   stderr("Fetching OpenClaw sessions...");
   let sessions;
   try {
-    sessions = fetchOpenClawSessions({ openclawBin, activeMinutes, env, execFile });
+    sessions = fetchOpenClawSessions({ openclawBin, activeMinutes, env, execFile, quietStderr: ordered });
   } catch (error) {
     if (!ordered) throw error;
     throw new Error("OpenClaw session collection failed");

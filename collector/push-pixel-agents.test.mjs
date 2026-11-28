@@ -1,8 +1,9 @@
-import { execFileSync as runProcess } from "node:child_process";
+import { execFile, execFileSync as runProcess } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
@@ -136,6 +137,55 @@ describe("ordered collector", () => {
       stderr: () => {},
     })).rejects.toThrow(/^OpenClaw session collection failed$/);
     expect(requests).toBe(1);
+  });
+
+  it.skipIf(process.platform === "win32").each([0, 1])("keeps real child stderr out of collector logs (CLI status %s)", async code => {
+    const dir = await mkdtemp(join(tmpdir(), "pixel-ordered-stderr-"));
+    const cli = join(dir, "synthetic-cli");
+    const marker = "fixture-private-cli-stderr";
+    await writeFile(cli, `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(marker)});\nconsole.log('{"sessions":[]}');\nprocess.exitCode = ${code};\n`, { mode: 0o700 });
+    const hits = [];
+    const server = createServer((req, res) => {
+      hits.push(req.url);
+      res.setHeader("Content-Type", "application/json");
+      if (req.url.endsWith("/tickets")) {
+        res.statusCode = 201;
+        res.end(JSON.stringify({ ticket: fixtureTicket }));
+      } else {
+        res.end('{"ok":true,"outcome":"applied","agents":8,"received":0}');
+      }
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const result = await promisify(execFile)(process.execPath, [resolve("collector/push-pixel-agents.mjs")], {
+        env: { ...env, OPENCLAW_BIN: cli, PIXEL_AGENTS_URL: `http://127.0.0.1:${server.address().port}` },
+        timeout: 4000,
+      }).catch(error => error);
+      expect(result.code ?? 0).toBe(code);
+      expect(result.stderr).not.toContain(marker);
+      if (code === 1) expect(result.stderr).toContain("OpenClaw session collection failed");
+      expect(hits).toEqual(code === 0 ? ["/api/ingest/agents/tickets", "/api/ingest/agents"] : ["/api/ingest/agents/tickets"]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["ticket", "snapshot"])("bounds streamed %s response bytes without a Content-Length", async phase => {
+    const suffix = JSON.stringify({ padding: "x".repeat(4096), ticket: fixtureTicket, ok: true, outcome: "stale" });
+    const oversized = () => new Response(new ReadableStream({
+      start(controller) {
+        const bytes = new TextEncoder().encode(suffix);
+        controller.enqueue(bytes.subarray(0, 2048));
+        controller.enqueue(bytes.subarray(2048));
+        controller.close();
+      },
+    }), { status: phase === "ticket" ? 201 : 200 });
+    const options = { endpoint: new URL("http://127.0.0.1:9"), ingestToken: fixtureBearer, fetchImpl: oversized };
+    const result = phase === "ticket" ? requestIngestTicket(options)
+      : postSnapshot({ ...options, payload: { ticket: fixtureTicket, sessions: [] } });
+    await expect(result).rejects.toThrow(new RegExp(`${phase} response exceeds 4096 bytes`, "i"));
   });
 });
 

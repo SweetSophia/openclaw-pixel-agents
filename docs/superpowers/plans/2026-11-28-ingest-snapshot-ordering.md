@@ -10,6 +10,8 @@
 
 **Spec:** [Approved ingest ordering design](../specs/2026-11-28-ingest-snapshot-ordering-design.md).
 
+**Execution:** All three tasks implemented and verified locally. The independent review added regressions for raw child stderr and oversized ordered replies; both failed before the fixes and passed after. Final gates: 2,979 tests, coverage, typecheck, build, installed-package ordered ingest smoke and both dependency audits. No live configuration or deployment changed.
+
 ## Global constraints
 
 - `INGEST_ORDERING` and `PIXEL_INGEST_ORDERING`: unset means `legacy`; only explicit `legacy` or `ticket-v1` is accepted. No automatic fallback.
