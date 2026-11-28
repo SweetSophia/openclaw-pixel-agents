@@ -20,14 +20,17 @@
  *
  * Optional:
  *   ACTIVE_MINUTES     — --active threshold (default 30)
+ *   PIXEL_INGEST_ORDERING — legacy (default) or ticket-v1
  */
 
 import { execFileSync } from "node:child_process";
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
+import { INGEST_TICKET_PATH, isIngestTicket, parseIngestOrdering } from "../shared/ingestOrdering.cjs";
 
 export const OPENCLAW_TIMEOUT_MS = 10_000;
 export const INGEST_TIMEOUT_MS = 10_000;
+const TICKET_TIMEOUT_MS = 4_000;
 
 function parseArgs(argv) {
   const args = { dryRun: false };
@@ -43,7 +46,7 @@ function isLoopbackHostname(hostname) {
   return isIP(normalized) === 4 && Number(normalized.split(".", 1)[0]) === 127;
 }
 
-export function getIngestEndpoint(pixelUrl) {
+export function getIngestEndpoint(pixelUrl, path = "/api/ingest/agents") {
   let endpoint;
   try {
     endpoint = new URL(pixelUrl);
@@ -60,7 +63,7 @@ export function getIngestEndpoint(pixelUrl) {
     throw new Error("PIXEL_AGENTS_URL must use HTTPS; HTTP is allowed only for localhost, 127.0.0.0/8, or ::1");
   }
 
-  endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}/api/ingest/agents`;
+  endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}${path}`;
   endpoint.search = "";
   endpoint.hash = "";
   return endpoint;
@@ -97,6 +100,43 @@ export function fetchOpenClawSessions({
   return data.sessions;
 }
 
+async function requestOrderedJson({ endpoint, ingestToken, fetchImpl, timeoutMs, phase, expectedStatus, payload }) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const failure = () => new Error(signal.aborted
+    ? `Ingest ${phase} request timed out`
+    : `Ingest ${phase} request failed`);
+  let response;
+  try {
+    response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${ingestToken}`,
+        ...(payload !== undefined && { "content-type": "application/json" }),
+      },
+      ...(payload !== undefined && { body: JSON.stringify(payload) }),
+      signal,
+      redirect: "error",
+    });
+  } catch {
+    throw failure();
+  }
+  if (response.status !== expectedStatus) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error(`Ingest ${phase} request failed (${response.status})`);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw failure();
+  }
+}
+
+export async function requestIngestTicket({ endpoint, ingestToken, fetchImpl = fetch, timeoutMs = TICKET_TIMEOUT_MS }) {
+  const result = await requestOrderedJson({ endpoint, ingestToken, fetchImpl, timeoutMs, phase: "ticket", expectedStatus: 201 });
+  if (!isIngestTicket(result?.ticket)) throw new Error("Invalid ingest ticket response");
+  return result.ticket;
+}
+
 export async function postSnapshot({
   endpoint,
   ingestToken,
@@ -104,6 +144,19 @@ export async function postSnapshot({
   fetchImpl = fetch,
   timeoutMs = INGEST_TIMEOUT_MS,
 }) {
+  if (payload.ticket !== undefined) {
+    const result = await requestOrderedJson({
+      endpoint, ingestToken, fetchImpl, timeoutMs, phase: "snapshot", expectedStatus: 200, payload,
+    });
+    if (result?.ok === true) {
+      if (result.outcome === "stale" || result.outcome === "duplicate") return result;
+      if (result.outcome === "applied" && [result.agents, result.received].every(count => Number.isSafeInteger(count) && count >= 0)) {
+        return result;
+      }
+    }
+    throw new Error("Invalid ordered ingest response");
+  }
+
   const response = await fetchImpl(endpoint, {
     method: "POST",
     headers: {
@@ -151,21 +204,27 @@ export async function runCollector({
   if (!isAbsolute(openclawBin)) throw new Error("OPENCLAW_BIN must be an absolute path");
 
   const ingestEndpoint = getIngestEndpoint(pixelUrl);
+  const ordered = parseIngestOrdering(env.PIXEL_INGEST_ORDERING) === "ticket-v1";
+  const ticket = ordered && !dryRun
+    ? await requestIngestTicket({ endpoint: getIngestEndpoint(pixelUrl, INGEST_TICKET_PATH), ingestToken, fetchImpl })
+    : undefined;
 
   // Fetch live session data from OpenClaw
   stderr("Fetching OpenClaw sessions...");
-  const sessions = fetchOpenClawSessions({
-    openclawBin,
-    activeMinutes,
-    env,
-    execFile,
-  });
+  let sessions;
+  try {
+    sessions = fetchOpenClawSessions({ openclawBin, activeMinutes, env, execFile });
+  } catch (error) {
+    if (!ordered) throw error;
+    throw new Error("OpenClaw session collection failed");
+  }
 
   stderr(`Found ${sessions.length} active sessions`);
 
   const payload = {
     sessions,
     generatedAt: now().toISOString(),
+    ...(ticket !== undefined && { ticket }),
   };
 
   if (dryRun) {
@@ -181,7 +240,11 @@ export async function runCollector({
     fetchImpl,
   });
 
-  stdout(`Pixel agents ingest OK: ${result.agents} agents from ${result.received} sessions`);
+  if (ordered && (result.outcome === "stale" || result.outcome === "duplicate")) {
+    stdout(`Pixel agents ingest skipped: ${result.outcome} snapshot`);
+  } else {
+    stdout(`Pixel agents ingest OK: ${result.agents} agents from ${result.received} sessions`);
+  }
 }
 
 if (import.meta.main) {

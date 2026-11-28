@@ -2,7 +2,21 @@
 
 The collector reads live OpenClaw sessions on the OpenClaw host and sends them to a pixel-agents server running in `ingest` mode. CLI collection and HTTP delivery are each limited to 10 seconds. systemd begins terminating an unexpected overrun after 25 seconds and force-stops the complete control group within 5 more seconds.
 
-Use one scheduled collector service per office/token and avoid overlapping manual runs or multiple producers. The current ingest API applies snapshots in arrival order, not source-time order; delayed concurrent pushes can replace newer state. This behavior predates the configuration wizard and is tracked in [#342](https://github.com/SweetSophia/openclaw-pixel-agents/issues/342). The supplied timer targets one service, but independent manual processes need their own serialization.
+Use one authoritative OpenClaw source and one scheduled collector service per office/token. The default legacy mode applies snapshots in arrival order; avoid overlapping manual runs or multiple producers in that mode. Builds with [ordered ingest](#ordered-ingest) can protect against delayed overlapping attempts from the same authoritative source.
+
+## Ordered ingest
+
+Use a collector and server build that both support ticket ordering. The version number alone may not identify an unreleased source build. The guided configuration still defaults to legacy. Set `INGEST_ORDERING=ticket-v1` on the office and `PIXEL_INGEST_ORDERING=ticket-v1` on the collector. Leaving either unset selects legacy on that side; a mismatch fails rather than automatically falling back.
+
+1. Stage the new binaries with legacy mode unchanged. Pause the collector timer and let active/manual runs finish.
+2. Restart the office with `INGEST_ORDERING=ticket-v1`, then start the collector with `PIXEL_INGEST_ORDERING=ticket-v1` and resume the timer.
+3. Verify an applied push in the collector logs and a fresh `lastIngestAt` in the office status. Skipped stale or duplicate deliveries do not refresh this value.
+
+The collector requests a short-lived ticket before reading sessions. Once a newer issued attempt applies, an older delivery cannot replace it. A server restart invalidates outstanding tickets; the next scheduled run takes a new ticket and rereads OpenClaw. Do not pair an old payload with a new ticket after a timeout. Dry-run never checks office compatibility or obtains a ticket.
+
+Keep one logical source per credential; ordering does not merge rosters, bind a credential to a physical host, or coordinate multiple office processes. At the supplied 15-second cadence the nominal load is eight authenticated requests/minute, versus four in legacy mode. Ticket issuance has a four-second deadline; CLI collection and snapshot delivery keep their ten-second deadlines. Both requests use the same `RATE_LIMIT_MAX` budget (default ten); check custom caps and account for extra/manual attempts.
+
+To roll back, pause and drain the collector again, return both ends to legacy mode on the new binaries, then resume. Legacy mode restores arrival-order behavior. Avoid reverting to a pre-ticket server binary until delayed ordered requests and intermediary retries have been drained; older binaries ignore the ticket field.
 
 ## Requirements
 

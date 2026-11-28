@@ -1,6 +1,6 @@
 # Server-ordered collector snapshots — design
 
-Status: draft for operator approval. Scope: [issue #342](https://github.com/SweetSophia/openclaw-pixel-agents/issues/342). Baseline: merged `dd0c242`.
+Status: approved for local implementation on 2026-11-28. Scope: [issue #342](https://github.com/SweetSophia/openclaw-pixel-agents/issues/342). Baseline: merged `dd0c242`. Live activation is not authorized.
 
 ## Intent and scope
 

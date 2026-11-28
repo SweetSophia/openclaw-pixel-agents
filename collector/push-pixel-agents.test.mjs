@@ -10,8 +10,134 @@ import {
   fetchOpenClawSessions,
   getIngestEndpoint,
   postSnapshot,
+  requestIngestTicket,
   runCollector,
 } from "./push-pixel-agents.mjs";
+
+describe("ordered collector", () => {
+  const fixtureTicket = "a".repeat(32);
+  const fixtureBearer = "synthetic-ordered-collector";
+  const env = {
+    PIXEL_AGENTS_URL: "https://agents.example.com/base/?discard=query#discard",
+    PIXEL_INGEST_TOKEN: fixtureBearer,
+    PIXEL_INGEST_ORDERING: "ticket-v1",
+    OPENCLAW_BIN: "/opt/openclaw/bin/openclaw",
+  };
+
+  it.each(["applied", "stale", "duplicate"])("collects between the ticket and snapshot requests and reports %s", async (outcome) => {
+    const events = [];
+    const output = [];
+    await runCollector({
+      argv: [], env, now: () => new Date("2026-01-01T00:00:00Z"),
+      execFile: () => {
+        events.push("read");
+        return JSON.stringify({ sessions: [] });
+      },
+      fetchImpl: async (url, opts) => {
+        expect(opts.method).toBe("POST");
+        expect(opts.redirect).toBe("error");
+        expect(opts.headers.authorization).toBe(`Bearer ${fixtureBearer}`);
+        if (url.pathname.endsWith("/tickets")) {
+          events.push("ticket");
+          expect(url.href).toBe("https://agents.example.com/base/api/ingest/agents/tickets");
+          expect(opts.body).toBeUndefined();
+          return Response.json({ ticket: fixtureTicket }, { status: 201 });
+        }
+        events.push("submit");
+        expect(url.href).toBe("https://agents.example.com/base/api/ingest/agents");
+        expect(JSON.parse(opts.body)).toEqual({ sessions: [], generatedAt: "2026-01-01T00:00:00.000Z", ticket: fixtureTicket });
+        return Response.json(outcome === "applied" ? { ok: true, outcome, agents: 8, received: 0 } : { ok: true, outcome });
+      },
+      stdout: (message) => output.push(message), stderr: () => {},
+    });
+    expect(events).toEqual(["ticket", "read", "submit"]);
+    expect(output).toEqual([outcome === "applied" ? "Pixel agents ingest OK: 8 agents from 0 sessions" : `Pixel agents ingest skipped: ${outcome} snapshot`]);
+  });
+
+  it("keeps ordered dry runs network-free", async () => {
+    let reads = 0;
+    await runCollector({
+      argv: ["--dry-run"], env,
+      execFile: () => { reads++; return '{"sessions":[]}'; },
+      fetchImpl: () => { throw Error("unexpected network call"); },
+      stdout: () => {}, stderr: () => {},
+    });
+    expect(reads).toBe(1);
+  });
+
+  it("rejects a mistyped mode before collecting or posting", async () => {
+    await expect(runCollector({
+      argv: [], env: { ...env, PIXEL_INGEST_ORDERING: "false" },
+      execFile: () => { throw Error("unexpected read"); },
+      fetchImpl: () => { throw Error("unexpected post"); },
+      stderr: () => {},
+    })).rejects.toThrow(/legacy or ticket-v1/);
+  });
+
+  it.each([
+    [409, { error: "peer private error" }, /ticket request failed \(409\)/],
+    [201, { ticket: fixtureTicket + "\n" }, /invalid ingest ticket response/i],
+    [200, { ticket: fixtureTicket }, /ticket request failed \(200\)/],
+  ])("does not read or fall back after an invalid ticket exchange (%s)", async (status, body, reason) => {
+    let requests = 0;
+    await expect(runCollector({
+      argv: [], env,
+      execFile: () => { throw Error("unexpected read"); },
+      fetchImpl: async () => { requests++; return Response.json(body, { status }); },
+      stderr: () => {},
+    })).rejects.toThrow(reason);
+    expect(requests).toBe(1);
+  });
+
+  it.each([
+    [409, { error: "peer private error", ticket: fixtureTicket }, /snapshot request failed \(409\)/],
+    [200, { ok: true, agents: 8, received: 0 }, /invalid ordered ingest response/i],
+  ])("reports a safe error without replay after a failed or legacy snapshot reply (%s)", async (status, body, reason) => {
+    let requests = 0;
+    const failure = await runCollector({
+      argv: [], env,
+      execFile: () => '{"sessions":[]}',
+      fetchImpl: async () => ++requests === 1
+        ? Response.json({ ticket: fixtureTicket }, { status: 201 })
+        : Response.json(body, { status }),
+      stdout: () => { throw Error("unexpected success"); }, stderr: () => {},
+    }).catch(error => error);
+    expect(failure.message).toMatch(reason);
+    expect(failure.message).not.toContain("peer private error");
+    expect(failure.message).not.toContain(fixtureTicket);
+    expect(requests).toBe(2);
+  });
+
+  it.each(["redirect", "stalled-body"])("rejects ticket %s without following a redirect or waiting for the peer", async (kind) => {
+    let redirected = false;
+    const server = createServer((req, res) => {
+      if (req.url === "/redirected") { redirected = true; res.end(); return; }
+      if (kind === "redirect") { res.writeHead(307, { location: "/redirected" }).end(); return; }
+      res.writeHead(201, { "content-type": "application/json" }).write('{"ticket":');
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const endpoint = new URL(`http://127.0.0.1:${server.address().port}/api/ingest/agents/tickets`);
+      await expect(requestIngestTicket({ endpoint, ingestToken: fixtureBearer, timeoutMs: kind === "redirect" ? 500 : 100 }))
+        .rejects.toThrow(kind === "redirect" ? /ticket request failed/i : /ticket request timed out/i);
+      expect(redirected).toBe(false);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
+  it("does not submit or expose raw CLI errors after acquiring a ticket", async () => {
+    let requests = 0;
+    await expect(runCollector({
+      argv: [], env,
+      execFile: () => { throw Error("private CLI details"); },
+      fetchImpl: async () => { requests++; return Response.json({ ticket: fixtureTicket }, { status: 201 }); },
+      stderr: () => {},
+    })).rejects.toThrow(/^OpenClaw session collection failed$/);
+    expect(requests).toBe(1);
+  });
+});
 
 describe("collector URL policy (issue #99)", () => {
   it.each([

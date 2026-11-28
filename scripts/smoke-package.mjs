@@ -54,13 +54,13 @@ try {
   const files = new Set(packed.files.map(file => file.path));
   for (const required of ['bin/openclaw-pixel-agents.mjs', 'bin/setup.mjs', 'bin/configure.mjs', 'bin/configure-values.mjs', 'bin/configure-files.mjs', 'scripts/install-notice.mjs', 'dist/client/index.html',
     'dist/server/server/index.js', 'dist/server/shared/characterRecipes.js',
-    'shared/agentRoster.cjs', 'dist/server/shared/agentRoster.cjs', 'agents.example.json',
+    'shared/agentRoster.cjs', 'dist/server/shared/agentRoster.cjs', 'shared/ingestOrdering.cjs', 'dist/server/shared/ingestOrdering.cjs', 'agents.example.json',
     'scripts/generate-control-key.mjs', 'docs/task-access-setup.md', 'docs/configuration.md', 'docs/schedules.md', 'docs/agent-documents.md', 'docs/image-attachments.md', '.env.example',
     'collector/.env.collector.example', 'LICENSE', 'README.md']) assert(files.has(required), `Missing ${required}`);
   for (const path of files) {
     assert(!/(^|\/)(data|node_modules|coverage|\.git|\.superpowers|\.worktrees)(\/|$)/.test(path), `Runtime/private path packed: ${path}`);
     assert(!/\.(test|spec)\.|\.map$|(^|\/)\.env($|\.(?!example$|collector\.example$))/.test(path), `Development/private file packed: ${path}`);
-    assert(/^(dist\/client\/|dist\/server\/(server|shared)\/.*\.js$|(?:shared|dist\/server\/shared)\/agentRoster\.cjs$|agents\.example\.json$|bin\/(openclaw-pixel-agents|setup|configure|configure-values|configure-files)\.mjs$|scripts\/(generate-control-key|install-notice)\.mjs$|collector\/(README\.md|push-pixel-agents\.mjs|\.env\.collector\.example|systemd\/[^/]+)$|docs\/(task-access-setup|configuration|schedules|agent-documents|image-attachments|editor|releases)\.md$|package\.json$|README\.md$|LICENSE$|\.env\.example$)/.test(path), `Unexpected package file: ${path}`);
+    assert(/^(dist\/client\/|dist\/server\/(server|shared)\/.*\.js$|(?:shared|dist\/server\/shared)\/(agentRoster|ingestOrdering)\.cjs$|agents\.example\.json$|bin\/(openclaw-pixel-agents|setup|configure|configure-values|configure-files)\.mjs$|scripts\/(generate-control-key|install-notice)\.mjs$|collector\/(README\.md|push-pixel-agents\.mjs|\.env\.collector\.example|systemd\/[^/]+)$|docs\/(task-access-setup|configuration|schedules|agent-documents|image-attachments|editor|releases)\.md$|package\.json$|README\.md$|LICENSE$|\.env\.example$)/.test(path), `Unexpected package file: ${path}`);
   }
   const tarball = join(destination, packed.filename);
   command([npmCli, 'install', '--prefix', consumer, '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', `${pkg.name}@file:${tarball}`]);
@@ -181,6 +181,28 @@ try {
   }
   await package_keeps_attachment_feature_opt_in();
   await stop();
+  await start({ INGEST_ORDERING: 'ticket-v1' });
+  const orderedHeaders = { Authorization: `Bearer ${generated.INGEST_API_TOKEN}`, 'Content-Type': 'application/json' };
+  const oldAttempt = await fetch(`${origin}/api/ingest/agents/tickets`, {
+    method: 'POST', headers: orderedHeaders, signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(oldAttempt.status, 201);
+  const { ticket: oldTicket } = await oldAttempt.json();
+  const { runCollector } = await import(pathToFileURL(join(installed, 'collector/push-pixel-agents.mjs')).href);
+  const orderedOutput = [];
+  await runCollector({
+    argv: [], env: { ...collector, PIXEL_INGEST_ORDERING: 'ticket-v1' },
+    execFile: () => JSON.stringify({ sessions: [{ agentId: 'main', key: 'agent:main:main', modelProvider: 'fixture', model: 'new' }] }),
+    stdout: line => orderedOutput.push(line), stderr: () => {},
+  });
+  assert.deepEqual(orderedOutput, ['Pixel agents ingest OK: 2 agents from 1 sessions']);
+  const stale = await fetch(`${origin}/api/ingest/agents`, { method: 'POST', headers: orderedHeaders,
+    body: JSON.stringify({ ticket: oldTicket, sessions: [] }), signal: AbortSignal.timeout(5000) });
+  assert.equal(stale.status, 200);
+  assert.deepEqual(await stale.json(), { ok: true, outcome: 'stale' });
+  assert.equal((await agents()).find(agent => agent.id === 'main').model, 'fixture/new');
+  await stop();
+  console.log('Packaged ordered collector/server rejected a delayed snapshot.');
   for (const scheduling of [{}, { CONTROL_SCHEDULES_MANAGE_ENABLED: 'true' }]) {
     await start({ OPENCLAW_GATEWAY_URL: 'ws://127.0.0.1:9', PIXEL_CONTROL_TOKEN: firstKey,
       OPENCLAW_SCHEDULES_GATEWAY_TOKEN: secondKey, OPENCLAW_DOCUMENTS_GATEWAY_TOKEN: secondKey, ...scheduling });

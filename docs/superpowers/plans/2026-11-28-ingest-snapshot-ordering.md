@@ -28,7 +28,7 @@
 
 ### Task 1: Ticket contract and state machine
 
-**Files:** Create `shared/ingestOrdering.cjs`, `server/ingestOrdering.ts` and `server/ingestOrdering.test.ts`.
+**Files:** Create `shared/ingestOrdering.cjs`, its `.d.cts` declaration, `server/ingestOrdering.ts` and `server/ingestOrdering.test.ts`. Include the shared CommonJS file in `tsconfig.server.json` so it is copied to the compiled runtime.
 
 **Interfaces:** CommonJS contract exports `INGEST_TICKET_PATH`, `parseIngestOrdering(value)` and `isIngestTicket(value)`. `createIngestOrdering(now?: () => number)` returns `issue(): string | null` and `submit<T>(ticket: string, sessions: readonly CliSession[], apply: () => T)`. Submit returns `{ outcome: "applied", value: T }` or `{ outcome: "duplicate" | "stale" | "invalid-ticket" | "ticket-payload-conflict" }`.
 
