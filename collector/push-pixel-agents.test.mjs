@@ -1,8 +1,9 @@
-import { execFileSync as runProcess } from "node:child_process";
+import { execFile, execFileSync as runProcess } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
@@ -10,13 +11,190 @@ import {
   fetchOpenClawSessions,
   getIngestEndpoint,
   postSnapshot,
+  requestIngestTicket,
   runCollector,
 } from "./push-pixel-agents.mjs";
+
+describe("ordered collector", () => {
+  const fixtureTicket = "a".repeat(32);
+  const fixtureBearer = "synthetic-ordered-collector";
+  const env = {
+    PIXEL_AGENTS_URL: "https://agents.example.com/base/?discard=query#discard",
+    PIXEL_INGEST_TOKEN: fixtureBearer,
+    PIXEL_INGEST_ORDERING: "ticket-v1",
+    OPENCLAW_BIN: "/opt/openclaw/bin/openclaw",
+  };
+
+  it.each(["applied", "stale", "duplicate"])("collects between the ticket and snapshot requests and reports %s", async (outcome) => {
+    const events = [];
+    const output = [];
+    await runCollector({
+      argv: [], env, now: () => new Date("2026-01-01T00:00:00Z"),
+      execFile: () => {
+        events.push("read");
+        return JSON.stringify({ sessions: [] });
+      },
+      fetchImpl: async (url, opts) => {
+        expect(opts.method).toBe("POST");
+        expect(opts.redirect).toBe("error");
+        expect(opts.headers.authorization).toBe(`Bearer ${fixtureBearer}`);
+        if (url.pathname.endsWith("/tickets")) {
+          events.push("ticket");
+          expect(url.href).toBe("https://agents.example.com/base/api/ingest/agents/tickets");
+          expect(opts.body).toBeUndefined();
+          return Response.json({ ticket: fixtureTicket }, { status: 201 });
+        }
+        events.push("submit");
+        expect(url.href).toBe("https://agents.example.com/base/api/ingest/agents");
+        expect(JSON.parse(opts.body)).toEqual({ sessions: [], generatedAt: "2026-01-01T00:00:00.000Z", ticket: fixtureTicket });
+        return Response.json(outcome === "applied" ? { ok: true, outcome, agents: 8, received: 0 } : { ok: true, outcome });
+      },
+      stdout: (message) => output.push(message), stderr: () => {},
+    });
+    expect(events).toEqual(["ticket", "read", "submit"]);
+    expect(output).toEqual([outcome === "applied" ? "Pixel agents ingest OK: 8 agents from 0 sessions" : `Pixel agents ingest skipped: ${outcome} snapshot`]);
+  });
+
+  it("keeps ordered dry runs network-free", async () => {
+    let reads = 0;
+    await runCollector({
+      argv: ["--dry-run"], env,
+      execFile: () => { reads++; return '{"sessions":[]}'; },
+      fetchImpl: () => { throw Error("unexpected network call"); },
+      stdout: () => {}, stderr: () => {},
+    });
+    expect(reads).toBe(1);
+  });
+
+  it("rejects a mistyped mode before collecting or posting", async () => {
+    await expect(runCollector({
+      argv: [], env: { ...env, PIXEL_INGEST_ORDERING: "false" },
+      execFile: () => { throw Error("unexpected read"); },
+      fetchImpl: () => { throw Error("unexpected post"); },
+      stderr: () => {},
+    })).rejects.toThrow(/legacy or ticket-v1/);
+  });
+
+  it.each([
+    [409, { error: "peer private error" }, /ticket request failed \(409\)/],
+    [201, { ticket: fixtureTicket + "\n" }, /invalid ingest ticket response/i],
+    [200, { ticket: fixtureTicket }, /ticket request failed \(200\)/],
+  ])("does not read or fall back after an invalid ticket exchange (%s)", async (status, body, reason) => {
+    let requests = 0;
+    await expect(runCollector({
+      argv: [], env,
+      execFile: () => { throw Error("unexpected read"); },
+      fetchImpl: async () => { requests++; return Response.json(body, { status }); },
+      stderr: () => {},
+    })).rejects.toThrow(reason);
+    expect(requests).toBe(1);
+  });
+
+  it.each([
+    [409, { error: "peer private error", ticket: fixtureTicket }, /snapshot request failed \(409\)/],
+    [200, { ok: true, agents: 8, received: 0 }, /invalid ordered ingest response/i],
+  ])("reports a safe error without replay after a failed or legacy snapshot reply (%s)", async (status, body, reason) => {
+    let requests = 0;
+    const failure = await runCollector({
+      argv: [], env,
+      execFile: () => '{"sessions":[]}',
+      fetchImpl: async () => ++requests === 1
+        ? Response.json({ ticket: fixtureTicket }, { status: 201 })
+        : Response.json(body, { status }),
+      stdout: () => { throw Error("unexpected success"); }, stderr: () => {},
+    }).catch(error => error);
+    expect(failure.message).toMatch(reason);
+    expect(failure.message).not.toContain("peer private error");
+    expect(failure.message).not.toContain(fixtureTicket);
+    expect(requests).toBe(2);
+  });
+
+  it.each(["redirect", "stalled-body"])("rejects ticket %s without following a redirect or waiting for the peer", async (kind) => {
+    let redirected = false;
+    const server = createServer((req, res) => {
+      if (req.url === "/redirected") { redirected = true; res.end(); return; }
+      if (kind === "redirect") { res.writeHead(307, { location: "/redirected" }).end(); return; }
+      res.writeHead(201, { "content-type": "application/json" }).write('{"ticket":');
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const endpoint = new URL(`http://127.0.0.1:${server.address().port}/api/ingest/agents/tickets`);
+      await expect(requestIngestTicket({ endpoint, ingestToken: fixtureBearer, timeoutMs: kind === "redirect" ? 500 : 100 }))
+        .rejects.toThrow(kind === "redirect" ? /ticket request failed/i : /ticket request timed out/i);
+      expect(redirected).toBe(false);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
+  it("does not submit or expose raw CLI errors after acquiring a ticket", async () => {
+    let requests = 0;
+    await expect(runCollector({
+      argv: [], env,
+      execFile: () => { throw Error("private CLI details"); },
+      fetchImpl: async () => { requests++; return Response.json({ ticket: fixtureTicket }, { status: 201 }); },
+      stderr: () => {},
+    })).rejects.toThrow(/^OpenClaw session collection failed$/);
+    expect(requests).toBe(1);
+  });
+
+  it.skipIf(process.platform === "win32").each([0, 1])("keeps real child stderr out of collector logs (CLI status %s)", async code => {
+    const dir = await mkdtemp(join(tmpdir(), "pixel-ordered-stderr-"));
+    const cli = join(dir, "synthetic-cli");
+    const marker = "fixture-private-cli-stderr";
+    await writeFile(cli, `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(marker)});\nconsole.log('{"sessions":[]}');\nprocess.exitCode = ${code};\n`, { mode: 0o700 });
+    const hits = [];
+    const server = createServer((req, res) => {
+      hits.push(req.url);
+      res.setHeader("Content-Type", "application/json");
+      if (req.url.endsWith("/tickets")) {
+        res.statusCode = 201;
+        res.end(JSON.stringify({ ticket: fixtureTicket }));
+      } else {
+        res.end('{"ok":true,"outcome":"applied","agents":8,"received":0}');
+      }
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const result = await promisify(execFile)(process.execPath, [resolve("collector/push-pixel-agents.mjs")], {
+        env: { ...env, OPENCLAW_BIN: cli, PIXEL_AGENTS_URL: `http://127.0.0.1:${server.address().port}` },
+        timeout: 4000,
+      }).then(value => ({ ...value, code: 0, signal: null }), error => error);
+      expect(result.signal).toBeNull();
+      expect(result.code).toBe(code);
+      expect(result.stderr).not.toContain(marker);
+      if (code === 1) expect(result.stderr).toContain("OpenClaw session collection failed");
+      expect(hits).toEqual(code === 0 ? ["/api/ingest/agents/tickets", "/api/ingest/agents"] : ["/api/ingest/agents/tickets"]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["ticket", "snapshot"])("bounds streamed %s response bytes without a Content-Length", async phase => {
+    const suffix = JSON.stringify({ padding: "x".repeat(4096), ticket: fixtureTicket, ok: true, outcome: "stale" });
+    const oversized = () => new Response(new ReadableStream({
+      start(controller) {
+        const bytes = new TextEncoder().encode(suffix);
+        controller.enqueue(bytes.subarray(0, 2048));
+        controller.enqueue(bytes.subarray(2048));
+        controller.close();
+      },
+    }), { status: phase === "ticket" ? 201 : 200 });
+    const options = { endpoint: new URL("http://127.0.0.1:9"), ingestToken: fixtureBearer, fetchImpl: oversized };
+    const result = phase === "ticket" ? requestIngestTicket(options)
+      : postSnapshot({ ...options, payload: { ticket: fixtureTicket, sessions: [] } });
+    await expect(result).rejects.toThrow(new RegExp(`${phase} response exceeds 4096 bytes`, "i"));
+  });
+});
 
 describe("collector URL policy (issue #99)", () => {
   it.each([
     ["https://agents.example.com", "https://agents.example.com/api/ingest/agents"],
     ["https://agents.example.com/base/", "https://agents.example.com/base/api/ingest/agents"],
+    ["https://agents.example.com/base//office///", "https://agents.example.com/base//office/api/ingest/agents"],
     ["http://localhost:3000", "http://localhost:3000/api/ingest/agents"],
     ["http://127.42.0.7:3000", "http://127.42.0.7:3000/api/ingest/agents"],
     ["http://[::1]:3000", "http://[::1]:3000/api/ingest/agents"],
@@ -316,13 +494,13 @@ describe("collector execution bounds (issue #99)", () => {
 });
 
 describe("collector systemd boundary (issue #99)", () => {
-  it("bounds startup and full-control-group termination to 30 seconds", async () => {
+  it("leaves ordered collection startup headroom and bounds full-control-group termination to 35 seconds", async () => {
     const unit = await readFile(
       resolve(process.cwd(), "collector/systemd/openclaw-pixel-collector.service"),
       "utf8",
     );
 
-    expect(unit).toContain("TimeoutStartSec=25s");
+    expect(unit).toContain("TimeoutStartSec=30s");
     expect(unit).toContain("TimeoutStopSec=5s");
     expect(unit).toContain("KillMode=control-group");
     expect(unit).toContain("SendSIGKILL=true");

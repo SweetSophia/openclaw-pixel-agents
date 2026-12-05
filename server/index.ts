@@ -21,6 +21,7 @@ import { applyAgentSnapshot } from "./agentSnapshots";
 import { serializeAgentPreferences, updateAgentPreferences, type PreferenceSaveResult } from "./agentPreferences";
 import { createAgentRegistry, loadAgentRoster } from "./agentRoster";
 import { parseAgentId } from "../shared/agentRoster.cjs";
+import { INGEST_TICKET_PATH, isIngestTicket, parseIngestOrdering } from "../shared/ingestOrdering.cjs";
 import { correlationMiddleware, httpRequestLogMiddleware } from "./correlation";
 import { createCorsConfig, isOriginAllowed } from "./cors";
 import {
@@ -43,6 +44,7 @@ import {
   resolveTranscriptPath,
   type CliSession,
 } from "./ingestSessions";
+import { createIngestOrdering } from "./ingestOrdering";
 import { isValidLayoutId } from "./layouts";
 import { logger } from "./logger";
 import { atomicWriteFileSync } from "./persistence";
@@ -281,6 +283,9 @@ const OPENCLAW_BIN = process.env.OPENCLAW_BIN || "openclaw";
 const DATA_DIR = process.env.DATA_DIR || join(__dirname, "data");
 const PERSIST_PATH = join(DATA_DIR, "agent-prefs.json");
 const INGEST_TOKEN = process.env.INGEST_API_TOKEN || "";
+const ingestOrdering = parseIngestOrdering(process.env.INGEST_ORDERING) === "ticket-v1"
+  ? createIngestOrdering()
+  : null;
 /** Base directory for OpenClaw agent session transcripts */
 const AGENTS_DIR = process.env.OPENCLAW_AGENTS_DIR || join(process.env.HOME || "/root", ".openclaw", "agents");
 
@@ -1336,10 +1341,7 @@ function ingestPreAuthRateLimiter(
   next();
 }
 
-// ingestPreAuthRateLimiter is mounted before JSON parsing and this handler;
-// CodeQL cannot infer the repository's custom sliding-window middleware.
-// codeql[js/missing-rate-limiting]
-app.post("/api/ingest/agents", (req, res) => {
+function requireActiveIngest(req: express.Request, res: Response, next: express.NextFunction): void {
   if (!authenticateIngest(req, res)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
@@ -1350,7 +1352,36 @@ app.post("/api/ingest/agents", (req, res) => {
     res.status(409).json({ error: "Ingest unavailable while CLI polling is active" });
     return;
   }
+  next();
+}
 
+// Both routes share ingestPreAuthRateLimiter before JSON parsing.
+// codeql[js/missing-rate-limiting]
+app.post(INGEST_TICKET_PATH, requireActiveIngest, (_req, res) => {
+  if (!ingestOrdering) {
+    res.status(409).json({ code: "ordering-disabled", error: "Ordered ingest is disabled" });
+    return;
+  }
+  const ticket = ingestOrdering.issue();
+  if (ticket === null) {
+    res.status(503).json({ code: "ticket-capacity", error: "Ingest ticket capacity reached" });
+    return;
+  }
+  res.set("Cache-Control", "no-store").status(201).json({ ticket });
+});
+
+// CodeQL cannot infer the repository's custom sliding-window middleware.
+// codeql[js/missing-rate-limiting]
+app.post("/api/ingest/agents", requireActiveIngest, (req, res) => {
+  const ticket: unknown = req.body?.ticket;
+  if (!ingestOrdering && Object.prototype.hasOwnProperty.call(req.body ?? {}, "ticket")) {
+    res.status(409).json({ code: "ordering-disabled", error: "Ordered ingest is disabled" });
+    return;
+  }
+  if (ingestOrdering && !isIngestTicket(ticket)) {
+    res.status(400).json({ code: "malformed-ticket", error: "Missing or invalid ingest ticket" });
+    return;
+  }
   const sessions = req.body?.sessions;
   if (!Array.isArray(sessions)) {
     res.status(400).json({ error: "Missing or invalid 'sessions' array" });
@@ -1376,14 +1407,26 @@ app.post("/api/ingest/agents", (req, res) => {
     return;
   }
 
-  // Map and broadcast
-  const agentMap = mapToAgentStates(parsedSessionsResult.sessions);
-  const { snapshot } = applyAgentSnapshot(agentStates, agentMap);
+  const parsed = parsedSessionsResult.sessions;
+  const apply = () => applyAgentSnapshot(agentStates, mapToAgentStates(parsed)).snapshot;
+  const result = ingestOrdering && isIngestTicket(ticket)
+    ? ingestOrdering.submit(ticket, parsed, apply)
+    : null;
+  if (result && result.outcome !== "applied") {
+    if (result.outcome === "stale" || result.outcome === "duplicate") {
+      res.json({ ok: true, outcome: result.outcome });
+    } else {
+      const error = result.outcome === "invalid-ticket" ? "Ingest ticket is no longer valid" : "Ingest ticket was used with different sessions";
+      res.status(409).json({ code: result.outcome, error });
+    }
+    return;
+  }
+  const snapshot = result ? result.value : apply();
 
   lastIngestAt = Date.now();
   logger.info({ sessionCount: sessions.length, agentCount: snapshot.length, subsystem: "ingest" }, "ingest applied");
   io.emit("agents:update", snapshot);
-  res.json({ ok: true, agents: snapshot.length, received: sessions.length });
+  res.json({ ok: true, agents: snapshot.length, received: sessions.length, ...(result && { outcome: result.outcome }) });
 });
 
 let lastIngestAt = 0;
@@ -1395,7 +1438,7 @@ const MUTATING_API_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 function apiMutationGuard(req: express.Request, res: express.Response, next: express.NextFunction): void {
   if (!MUTATING_API_METHODS.has(req.method)) return next();
   // Ingest has its own pre-auth middleware and authenticated per-token budget.
-  if (req.path === "/ingest/agents") return next();
+  if (req.path === "/ingest/agents" || req.path === INGEST_TICKET_PATH.slice("/api".length)) return next();
   if (!isOriginAllowed(req.headers.origin, corsConfig)) {
     res.status(403).json({ error: "Forbidden origin" });
     return;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs, parseEnv } from 'node:util';
+import { parseArgs, parseEnv, promisify } from 'node:util';
 import { io as connectSocket } from 'socket.io-client';
 
 // Install the actual tarball with production dependencies, outside the checkout.
@@ -54,13 +54,13 @@ try {
   const files = new Set(packed.files.map(file => file.path));
   for (const required of ['bin/openclaw-pixel-agents.mjs', 'bin/setup.mjs', 'bin/configure.mjs', 'bin/configure-values.mjs', 'bin/configure-files.mjs', 'scripts/install-notice.mjs', 'dist/client/index.html',
     'dist/server/server/index.js', 'dist/server/shared/characterRecipes.js',
-    'shared/agentRoster.cjs', 'dist/server/shared/agentRoster.cjs', 'agents.example.json',
+    'shared/agentRoster.cjs', 'dist/server/shared/agentRoster.cjs', 'shared/ingestOrdering.cjs', 'dist/server/shared/ingestOrdering.cjs', 'agents.example.json',
     'scripts/generate-control-key.mjs', 'docs/task-access-setup.md', 'docs/configuration.md', 'docs/schedules.md', 'docs/agent-documents.md', 'docs/image-attachments.md', '.env.example',
     'collector/.env.collector.example', 'LICENSE', 'README.md']) assert(files.has(required), `Missing ${required}`);
   for (const path of files) {
     assert(!/(^|\/)(data|node_modules|coverage|\.git|\.superpowers|\.worktrees)(\/|$)/.test(path), `Runtime/private path packed: ${path}`);
     assert(!/\.(test|spec)\.|\.map$|(^|\/)\.env($|\.(?!example$|collector\.example$))/.test(path), `Development/private file packed: ${path}`);
-    assert(/^(dist\/client\/|dist\/server\/(server|shared)\/.*\.js$|(?:shared|dist\/server\/shared)\/agentRoster\.cjs$|agents\.example\.json$|bin\/(openclaw-pixel-agents|setup|configure|configure-values|configure-files)\.mjs$|scripts\/(generate-control-key|install-notice)\.mjs$|collector\/(README\.md|push-pixel-agents\.mjs|\.env\.collector\.example|systemd\/[^/]+)$|docs\/(task-access-setup|configuration|schedules|agent-documents|image-attachments|editor|releases)\.md$|package\.json$|README\.md$|LICENSE$|\.env\.example$)/.test(path), `Unexpected package file: ${path}`);
+    assert(/^(dist\/client\/|dist\/server\/(server|shared)\/.*\.js$|(?:shared|dist\/server\/shared)\/(agentRoster|ingestOrdering)\.cjs$|agents\.example\.json$|bin\/(openclaw-pixel-agents|setup|configure|configure-values|configure-files)\.mjs$|scripts\/(generate-control-key|install-notice)\.mjs$|collector\/(README\.md|push-pixel-agents\.mjs|\.env\.collector\.example|systemd\/[^/]+)$|docs\/(task-access-setup|configuration|schedules|agent-documents|image-attachments|editor|releases)\.md$|package\.json$|README\.md$|LICENSE$|\.env\.example$)/.test(path), `Unexpected package file: ${path}`);
   }
   const tarball = join(destination, packed.filename);
   command([npmCli, 'install', '--prefix', consumer, '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', `${pkg.name}@file:${tarball}`]);
@@ -181,6 +181,53 @@ try {
   }
   await package_keeps_attachment_feature_opt_in();
   await stop();
+  await start({ INGEST_ORDERING: 'ticket-v1' });
+  // Both collectors use Node as the fixture CLI: its first argument is the
+  // script "sessions" below. The older read signals entry, then waits for EOF
+  // so the newer process can finish reading and submitting first.
+  const cliFixture = join(fixture, 'ordered-cli');
+  await mkdir(cliFixture);
+  await writeFile(join(cliFixture, 'sessions'), `
+    const { connect } = require('node:net');
+    const output = () => console.log(JSON.stringify({ sessions: [
+      { agentId: 'main', key: 'agent:main:main', modelProvider: 'fixture', model: process.env.PIXEL_FIXTURE_MODEL },
+    ] }));
+    const port = process.env.PIXEL_FIXTURE_GATE_PORT;
+    if (port) {
+      const gate = connect(Number(port), '127.0.0.1');
+      gate.once('end', output);
+      gate.resume();
+    } else output();
+  `);
+  const run = promisify(execFile);
+  const collect = (model, gatePort = '') => run(process.execPath, [join(installed, 'collector/push-pixel-agents.mjs')], {
+    cwd: cliFixture, timeout: 15_000,
+    env: { ...env, ...collector, PIXEL_INGEST_ORDERING: 'ticket-v1',
+      PIXEL_FIXTURE_MODEL: model, PIXEL_FIXTURE_GATE_PORT: String(gatePort) },
+  });
+  let olderRead;
+  const gate = createServer(socket => {
+    olderRead = socket;
+    socket.on('error', () => {});
+  });
+  gate.listen(0, '127.0.0.1');
+  await once(gate, 'listening');
+  const entered = once(gate, 'connection', { signal: AbortSignal.timeout(7000) });
+  const older = collect('old', gate.address().port);
+  try {
+    await Promise.race([entered, older.then(() => { throw Error('Older collector exited before the read was released'); })]);
+    const newer = await collect('new');
+    assert.equal(newer.stdout.trim(), 'Pixel agents ingest OK: 2 agents from 1 sessions');
+    olderRead.end();
+    assert.equal((await older).stdout.trim(), 'Pixel agents ingest skipped: stale snapshot');
+    assert.equal((await agents()).find(agent => agent.id === 'main').model, 'fixture/new');
+  } finally {
+    olderRead?.destroy();
+    await new Promise(accept => gate.close(accept));
+    await older.catch(() => {});
+  }
+  await stop();
+  console.log('Packaged ordered collectors preserved the newer snapshot after overlapping reads.');
   for (const scheduling of [{}, { CONTROL_SCHEDULES_MANAGE_ENABLED: 'true' }]) {
     await start({ OPENCLAW_GATEWAY_URL: 'ws://127.0.0.1:9', PIXEL_CONTROL_TOKEN: firstKey,
       OPENCLAW_SCHEDULES_GATEWAY_TOKEN: secondKey, OPENCLAW_DOCUMENTS_GATEWAY_TOKEN: secondKey, ...scheduling });
