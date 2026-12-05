@@ -17,7 +17,7 @@
 - `INGEST_ORDERING` and `PIXEL_INGEST_ORDERING`: unset means `legacy`; only explicit `legacy` or `ticket-v1` is accepted. No automatic fallback.
 - 128-bit opaque tickets, 60-second monotonic lifetime, 64 records, no process-restart recovery for tickets. Ordering is office-issued attempt order, never wall time or cross-source truth.
 - Preserve timing-safe ingest auth, existing pre-parser budgets, 100 KiB / 50 sessions limits, canonical roster validation, CLI ownership and data/socket formats. Neither a no-op nor a rejected submission changes freshness or broadcasts.
-- Keep collector snapshot and CLI deadlines at ten seconds each. Give the new ticket request four seconds within the existing 25-second systemd startup watchdog; never retry with a new ticket on old bytes.
+- Keep collector snapshot and CLI deadlines at ten seconds each and the ticket request at four seconds. The revised systemd template starts termination after 30 seconds, leaving six seconds of headroom; never retry with a new ticket on old bytes.
 - Use an isolated local worktree at `dd0c242`. No push, merge, publish, switch to ordered production mode, or changes to the live office, collector, Gateway or credentials.
 
 ## Review focus

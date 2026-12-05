@@ -64,7 +64,10 @@ export function getIngestEndpoint(pixelUrl, path = "/api/ingest/agents") {
     throw new Error("PIXEL_AGENTS_URL must use HTTPS; HTTP is allowed only for localhost, 127.0.0.0/8, or ::1");
   }
 
-  endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}${path}`;
+  const { pathname } = endpoint;
+  let end = pathname.length;
+  while (end > 0 && pathname[end - 1] === "/") end--;
+  endpoint.pathname = pathname.slice(0, end) + path;
   endpoint.search = "";
   endpoint.hash = "";
   return endpoint;

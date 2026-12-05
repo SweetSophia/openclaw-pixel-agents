@@ -160,8 +160,9 @@ describe("ordered collector", () => {
       const result = await promisify(execFile)(process.execPath, [resolve("collector/push-pixel-agents.mjs")], {
         env: { ...env, OPENCLAW_BIN: cli, PIXEL_AGENTS_URL: `http://127.0.0.1:${server.address().port}` },
         timeout: 4000,
-      }).catch(error => error);
-      expect(result.code ?? 0).toBe(code);
+      }).then(value => ({ ...value, code: 0, signal: null }), error => error);
+      expect(result.signal).toBeNull();
+      expect(result.code).toBe(code);
       expect(result.stderr).not.toContain(marker);
       if (code === 1) expect(result.stderr).toContain("OpenClaw session collection failed");
       expect(hits).toEqual(code === 0 ? ["/api/ingest/agents/tickets", "/api/ingest/agents"] : ["/api/ingest/agents/tickets"]);
@@ -193,6 +194,7 @@ describe("collector URL policy (issue #99)", () => {
   it.each([
     ["https://agents.example.com", "https://agents.example.com/api/ingest/agents"],
     ["https://agents.example.com/base/", "https://agents.example.com/base/api/ingest/agents"],
+    ["https://agents.example.com/base//office///", "https://agents.example.com/base//office/api/ingest/agents"],
     ["http://localhost:3000", "http://localhost:3000/api/ingest/agents"],
     ["http://127.42.0.7:3000", "http://127.42.0.7:3000/api/ingest/agents"],
     ["http://[::1]:3000", "http://[::1]:3000/api/ingest/agents"],
@@ -492,13 +494,13 @@ describe("collector execution bounds (issue #99)", () => {
 });
 
 describe("collector systemd boundary (issue #99)", () => {
-  it("bounds startup and full-control-group termination to 30 seconds", async () => {
+  it("leaves ordered collection startup headroom and bounds full-control-group termination to 35 seconds", async () => {
     const unit = await readFile(
       resolve(process.cwd(), "collector/systemd/openclaw-pixel-collector.service"),
       "utf8",
     );
 
-    expect(unit).toContain("TimeoutStartSec=25s");
+    expect(unit).toContain("TimeoutStartSec=30s");
     expect(unit).toContain("TimeoutStopSec=5s");
     expect(unit).toContain("KillMode=control-group");
     expect(unit).toContain("SendSIGKILL=true");

@@ -81,13 +81,27 @@ describe("server-ordered ingest", () => {
       .expect(({ body }) => expect(body.agents.find((agent: { id: string }) => agent.id === "main")?.model).not.toBe("fixture/present"));
   });
 
-  it("rejects legacy and malformed submissions in ordered mode before any apply", async () => {
-    const { http, submit } = await office();
-    await submit({ sessions: [] }).expect(400);
-    await submit({ sessions: [], ticket: "0".repeat(32) + "\n" }).expect(400);
-    await submit({ sessions: [], ticket: "0".repeat(32) }).expect(409)
-      .expect(({ body }) => expect(body.code).toBe("invalid-ticket"));
-    await http.get("/api/status").expect(200).expect(({ body }) => expect(body.lastIngestAt).toBeNull());
+  it("rejects missing, malformed and unknown tickets without changing the last good snapshot", async () => {
+    const { http, issue, submit, io } = await office();
+    const broadcasts = vi.spyOn(io, "emit");
+    const ticket = await issue();
+    const appliedAt = 1_800_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(appliedAt);
+    await submit({ ticket, sessions: sessions("present") }).expect(200);
+    const roster = (await http.get("/api/agents").expect(200)).body;
+    expect(roster.agents).toEqual(expect.arrayContaining([expect.objectContaining({ id: "main", model: "fixture/present" })]));
+    clock.mockReturnValue(appliedAt + 1_000);
+    for (const [rejectedTicket, status, code] of [
+      [undefined, 400, "malformed-ticket"],
+      ["0".repeat(32) + "\n", 400, "malformed-ticket"],
+      ["0".repeat(32), 409, "invalid-ticket"],
+    ] as const) {
+      await submit({ sessions: [], ticket: rejectedTicket }).expect(status)
+        .expect(({ body }) => expect(body.code).toBe(code));
+      await http.get("/api/agents").expect(200).expect(roster);
+      await http.get("/api/status").expect(200).expect(({ body }) => expect(body.lastIngestAt).toBe(appliedAt));
+      expect(broadcasts.mock.calls.filter(([event]) => event === "agents:update")).toHaveLength(1);
+    }
   });
 
   it("keeps legacy acceptance and rejects ticket issuance and delayed ordered deliveries after rollback", async () => {

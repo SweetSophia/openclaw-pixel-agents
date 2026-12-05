@@ -1,6 +1,6 @@
 # Collector
 
-The collector reads live OpenClaw sessions on the OpenClaw host and sends them to a pixel-agents server running in `ingest` mode. CLI collection and HTTP delivery are each limited to 10 seconds. systemd begins terminating an unexpected overrun after 25 seconds and force-stops the complete control group within 5 more seconds.
+The collector reads live OpenClaw sessions on the OpenClaw host and sends them to a pixel-agents server running in `ingest` mode. CLI collection and HTTP delivery are each limited to 10 seconds. The supplied systemd unit begins terminating an unexpected overrun after 30 seconds and force-stops the complete control group within 5 more seconds.
 
 Use one authoritative OpenClaw source and one scheduled collector service per office/token. The default legacy mode applies snapshots in arrival order; avoid overlapping manual runs or multiple producers in that mode. Builds with [ordered ingest](#ordered-ingest) can protect against delayed overlapping attempts from the same authoritative source.
 
@@ -8,7 +8,7 @@ Use one authoritative OpenClaw source and one scheduled collector service per of
 
 Use a collector and server build that both support ticket ordering. The version number alone may not identify an unreleased source build. The guided configuration still defaults to legacy. Set `INGEST_ORDERING=ticket-v1` on the office and `PIXEL_INGEST_ORDERING=ticket-v1` on the collector. Leaving either unset selects legacy on that side; a mismatch fails rather than automatically falling back.
 
-1. Stage the new binaries with legacy mode unchanged. Pause the collector timer and let active/manual runs finish.
+1. Stage the new binaries with legacy mode unchanged. Pause the collector timer and let active/manual runs finish. If upgrading an existing systemd unit, give it the new `TimeoutStartSec=30s` budget and reload systemd, preserving its local account and paths.
 2. Restart the office with `INGEST_ORDERING=ticket-v1`, then start the collector with `PIXEL_INGEST_ORDERING=ticket-v1` and resume the timer.
 3. Verify an applied push in the collector logs and a fresh `lastIngestAt` in the office status. Skipped stale or duplicate deliveries do not refresh this value.
 
@@ -92,4 +92,4 @@ systemctl status openclaw-pixel-collector.timer
 sudo journalctl -u openclaw-pixel-collector.service -n 20
 ```
 
-A hung CLI is killed after 10 seconds and a stalled HTTP request aborts after 10 seconds. If either mechanism fails unexpectedly, systemd begins termination after 25 seconds, gives the full service control group 5 seconds to stop, and then sends SIGKILL. The next timer activation can then proceed instead of remaining blocked indefinitely.
+A hung CLI is killed after 10 seconds; delivery aborts after 10 seconds and ticket acquisition after four. The 30-second systemd startup limit leaves six seconds of headroom above the three ordered phases, then gives the full service control group five seconds to stop before sending SIGKILL. The next timer activation can then proceed instead of remaining blocked indefinitely.

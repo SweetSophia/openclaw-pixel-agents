@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs, parseEnv } from 'node:util';
+import { parseArgs, parseEnv, promisify } from 'node:util';
 import { io as connectSocket } from 'socket.io-client';
 
 // Install the actual tarball with production dependencies, outside the checkout.
@@ -182,27 +182,52 @@ try {
   await package_keeps_attachment_feature_opt_in();
   await stop();
   await start({ INGEST_ORDERING: 'ticket-v1' });
-  const orderedHeaders = { Authorization: `Bearer ${generated.INGEST_API_TOKEN}`, 'Content-Type': 'application/json' };
-  const oldAttempt = await fetch(`${origin}/api/ingest/agents/tickets`, {
-    method: 'POST', headers: orderedHeaders, signal: AbortSignal.timeout(5000),
+  // Both collectors use Node as the fixture CLI: its first argument is the
+  // script "sessions" below. The older read signals entry, then waits for EOF
+  // so the newer process can finish reading and submitting first.
+  const cliFixture = join(fixture, 'ordered-cli');
+  await mkdir(cliFixture);
+  await writeFile(join(cliFixture, 'sessions'), `
+    const { connect } = require('node:net');
+    const output = () => console.log(JSON.stringify({ sessions: [
+      { agentId: 'main', key: 'agent:main:main', modelProvider: 'fixture', model: process.env.PIXEL_FIXTURE_MODEL },
+    ] }));
+    const port = process.env.PIXEL_FIXTURE_GATE_PORT;
+    if (port) {
+      const gate = connect(Number(port), '127.0.0.1');
+      gate.once('end', output);
+      gate.resume();
+    } else output();
+  `);
+  const run = promisify(execFile);
+  const collect = (model, gatePort = '') => run(process.execPath, [join(installed, 'collector/push-pixel-agents.mjs')], {
+    cwd: cliFixture, timeout: 15_000,
+    env: { ...env, ...collector, PIXEL_INGEST_ORDERING: 'ticket-v1',
+      PIXEL_FIXTURE_MODEL: model, PIXEL_FIXTURE_GATE_PORT: String(gatePort) },
   });
-  assert.equal(oldAttempt.status, 201);
-  const { ticket: oldTicket } = await oldAttempt.json();
-  const { runCollector } = await import(pathToFileURL(join(installed, 'collector/push-pixel-agents.mjs')).href);
-  const orderedOutput = [];
-  await runCollector({
-    argv: [], env: { ...collector, PIXEL_INGEST_ORDERING: 'ticket-v1' },
-    execFile: () => JSON.stringify({ sessions: [{ agentId: 'main', key: 'agent:main:main', modelProvider: 'fixture', model: 'new' }] }),
-    stdout: line => orderedOutput.push(line), stderr: () => {},
+  let olderRead;
+  const gate = createServer(socket => {
+    olderRead = socket;
+    socket.on('error', () => {});
   });
-  assert.deepEqual(orderedOutput, ['Pixel agents ingest OK: 2 agents from 1 sessions']);
-  const stale = await fetch(`${origin}/api/ingest/agents`, { method: 'POST', headers: orderedHeaders,
-    body: JSON.stringify({ ticket: oldTicket, sessions: [] }), signal: AbortSignal.timeout(5000) });
-  assert.equal(stale.status, 200);
-  assert.deepEqual(await stale.json(), { ok: true, outcome: 'stale' });
-  assert.equal((await agents()).find(agent => agent.id === 'main').model, 'fixture/new');
+  gate.listen(0, '127.0.0.1');
+  await once(gate, 'listening');
+  const entered = once(gate, 'connection', { signal: AbortSignal.timeout(7000) });
+  const older = collect('old', gate.address().port);
+  try {
+    await Promise.race([entered, older.then(() => { throw Error('Older collector exited before the read was released'); })]);
+    const newer = await collect('new');
+    assert.equal(newer.stdout.trim(), 'Pixel agents ingest OK: 2 agents from 1 sessions');
+    olderRead.end();
+    assert.equal((await older).stdout.trim(), 'Pixel agents ingest skipped: stale snapshot');
+    assert.equal((await agents()).find(agent => agent.id === 'main').model, 'fixture/new');
+  } finally {
+    olderRead?.destroy();
+    await new Promise(accept => gate.close(accept));
+    await older.catch(() => {});
+  }
   await stop();
-  console.log('Packaged ordered collector/server rejected a delayed snapshot.');
+  console.log('Packaged ordered collectors preserved the newer snapshot after overlapping reads.');
   for (const scheduling of [{}, { CONTROL_SCHEDULES_MANAGE_ENABLED: 'true' }]) {
     await start({ OPENCLAW_GATEWAY_URL: 'ws://127.0.0.1:9', PIXEL_CONTROL_TOKEN: firstKey,
       OPENCLAW_SCHEDULES_GATEWAY_TOKEN: secondKey, OPENCLAW_DOCUMENTS_GATEWAY_TOKEN: secondKey, ...scheduling });

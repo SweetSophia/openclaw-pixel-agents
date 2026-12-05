@@ -16,10 +16,10 @@ ExecStart=/usr/bin/node /opt/openclaw-pixel-agents/collector/push-pixel-agents.m
 # selected for ExecStart so npm launchers using `#!/usr/bin/env node` work.
 Environment=PATH=/usr/bin:/bin
 
-# The collector bounds the CLI and HTTP operations to 10 seconds each. Give
-# their combined normal failure path 5 seconds of headroom, then bound the
-# termination phase too so the complete outer recovery limit is 30 seconds.
-TimeoutStartSec=25s
+# Ordered mode budgets 4 seconds for a ticket and 10 seconds each for CLI
+# collection and delivery. Leave 6 seconds for startup and handling, then
+# bound termination so the complete outer recovery limit is 35 seconds.
+TimeoutStartSec=30s
 TimeoutStopSec=5s
 KillMode=control-group
 SendSIGKILL=true
