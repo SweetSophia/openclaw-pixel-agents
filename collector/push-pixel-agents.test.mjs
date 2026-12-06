@@ -66,6 +66,17 @@ describe("ordered collector", () => {
     expect(reads).toBe(1);
   });
 
+  it("reports a safe CLI error during an ordered dry run without contacting the office", async () => {
+    let requests = 0;
+    await expect(runCollector({
+      argv: ["--dry-run"], env,
+      execFile: () => { throw Object.assign(Error("private executable path"), { code: "ENOENT" }); },
+      fetchImpl: () => { requests++; throw Error("unexpected network call"); },
+      stderr: () => {},
+    })).rejects.toThrow(Error("OpenClaw session collection failed (ENOENT)"));
+    expect(requests).toBe(0);
+  });
+
   it("rejects a mistyped mode before collecting or posting", async () => {
     await expect(runCollector({
       argv: [], env: { ...env, PIXEL_INGEST_ORDERING: "false" },
@@ -109,18 +120,23 @@ describe("ordered collector", () => {
     expect(requests).toBe(2);
   });
 
-  it.each(["redirect", "stalled-body"])("rejects ticket %s without following a redirect or waiting for the peer", async (kind) => {
+  it.each([
+    ["ticket", "redirect"], ["ticket", "stalled-body"],
+    ["snapshot", "redirect"], ["snapshot", "stalled-body"],
+  ])("rejects ordered %s %s without following a redirect or waiting for the peer", async (phase, kind) => {
     let redirected = false;
     const server = createServer((req, res) => {
       if (req.url === "/redirected") { redirected = true; res.end(); return; }
       if (kind === "redirect") { res.writeHead(307, { location: "/redirected" }).end(); return; }
-      res.writeHead(201, { "content-type": "application/json" }).write('{"ticket":');
+      res.writeHead(phase === "ticket" ? 201 : 200, { "content-type": "application/json" }).write("{");
     });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     try {
-      const endpoint = new URL(`http://127.0.0.1:${server.address().port}/api/ingest/agents/tickets`);
-      await expect(requestIngestTicket({ endpoint, ingestToken: fixtureBearer, timeoutMs: kind === "redirect" ? 500 : 100 }))
-        .rejects.toThrow(kind === "redirect" ? /ticket request failed/i : /ticket request timed out/i);
+      const endpoint = new URL(`http://127.0.0.1:${server.address().port}/api/ingest/agents${phase === "ticket" ? "/tickets" : ""}`);
+      const options = { endpoint, ingestToken: fixtureBearer, timeoutMs: kind === "redirect" ? 500 : 100 };
+      const result = phase === "ticket" ? requestIngestTicket(options)
+        : postSnapshot({ ...options, payload: { ticket: fixtureTicket, sessions: [] } });
+      await expect(result).rejects.toThrow(new RegExp(`${phase} request ${kind === "redirect" ? "failed" : "timed out"}`, "i"));
       expect(redirected).toBe(false);
     } finally {
       server.closeAllConnections();
@@ -128,14 +144,56 @@ describe("ordered collector", () => {
     }
   });
 
-  it("does not submit or expose raw CLI errors after acquiring a ticket", async () => {
+  it.each([
+    ["ticket", 409, "ordering-disabled"],
+    ["ticket", 503, "ticket-capacity"],
+    ["snapshot", 400, "malformed-ticket"],
+    ["snapshot", 409, "invalid-ticket"],
+    ["snapshot", 409, "ticket-payload-conflict"],
+  ])("reports only a known peer code for %s %s (%s)", async (phase, status, code) => {
+    const options = {
+      endpoint: new URL("https://agents.example.com"), ingestToken: fixtureBearer,
+      fetchImpl: async () => Response.json({ code, error: "fixture-private-error", ticket: fixtureTicket }, { status }),
+    };
+    const result = phase === "ticket" ? requestIngestTicket(options)
+      : postSnapshot({ ...options, payload: { ticket: fixtureTicket, sessions: [] } });
+    await expect(result).rejects.toThrow(Error(`Ingest ${phase} request failed (${status}): ${code}`));
+  });
+
+  it.each([
+    [409, { code: "fixture-private-error" }],
+    [500, { code: "invalid-ticket" }],
+    [409, { code: "invalid-ticket", padding: "x".repeat(4096) }],
+  ])("keeps an unrecognized or oversized error reply at HTTP %s status-only", async (status, reply) => {
+    await expect(postSnapshot({
+      endpoint: new URL("https://agents.example.com"), ingestToken: fixtureBearer,
+      payload: { ticket: fixtureTicket, sessions: [] },
+      fetchImpl: async () => Response.json(reply, { status }),
+    })).rejects.toThrow(Error(`Ingest snapshot request failed (${status})`));
+  });
+
+  it.each([["ECONNREFUSED", " (ECONNREFUSED)"], ["fixture-private-error", ""]])(
+    "reports only allowlisted transport diagnostics (%s)", async (code, detail) => {
+      await expect(requestIngestTicket({
+        endpoint: new URL("https://agents.example.com"), ingestToken: fixtureBearer,
+        fetchImpl: async () => { throw Error("fixture-private-message", { cause: { code } }); },
+      })).rejects.toThrow(Error(`Ingest ticket request failed${detail}`));
+    },
+  );
+
+  it.each([
+    [{}, ""],
+    [{ code: "fixture-private-code" }, ""],
+    [{ code: "ETIMEDOUT", signal: "SIGKILL" }, " (ETIMEDOUT)"],
+    [{ signal: "SIGTERM" }, " (SIGTERM)"],
+  ])("logs only a safe CLI diagnosis for %o and does not submit", async (fields, detail) => {
     let requests = 0;
     await expect(runCollector({
       argv: [], env,
-      execFile: () => { throw Error("private CLI details"); },
+      execFile: () => { throw Object.assign(Error("private CLI details"), fields); },
       fetchImpl: async () => { requests++; return Response.json({ ticket: fixtureTicket }, { status: 201 }); },
       stderr: () => {},
-    })).rejects.toThrow(/^OpenClaw session collection failed$/);
+    })).rejects.toThrow(Error(`OpenClaw session collection failed${detail}`));
     expect(requests).toBe(1);
   });
 
@@ -164,7 +222,7 @@ describe("ordered collector", () => {
       expect(result.signal).toBeNull();
       expect(result.code).toBe(code);
       expect(result.stderr).not.toContain(marker);
-      if (code === 1) expect(result.stderr).toContain("OpenClaw session collection failed");
+      if (code === 1) expect(result.stderr).toContain("OpenClaw session collection failed (exit 1)");
       expect(hits).toEqual(code === 0 ? ["/api/ingest/agents/tickets", "/api/ingest/agents"] : ["/api/ingest/agents/tickets"]);
     } finally {
       server.closeAllConnections();

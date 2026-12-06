@@ -32,6 +32,19 @@ export const OPENCLAW_TIMEOUT_MS = 10_000;
 export const INGEST_TIMEOUT_MS = 10_000;
 const TICKET_TIMEOUT_MS = 4_000;
 const ORDERED_REPLY_MAX_BYTES = 4_096;
+const ORDERED_ERROR_CODES = new Map([
+  ["ticket:409", ["ordering-disabled"]],
+  ["ticket:503", ["ticket-capacity"]],
+  ["snapshot:400", ["malformed-ticket"]],
+  ["snapshot:409", ["ordering-disabled", "invalid-ticket", "ticket-payload-conflict"]],
+]);
+const TRANSPORT_FAILURE_CODES = new Set([
+  "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT",
+  "CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID", "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN",
+]);
+const CLI_FAILURE_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC", "ETIMEDOUT", "ENOBUFS"]);
+const CLI_FAILURE_SIGNALS = new Set(["SIGKILL", "SIGTERM", "SIGINT", "SIGABRT", "SIGSEGV"]);
 
 function parseArgs(argv) {
   const args = { dryRun: false };
@@ -107,30 +120,7 @@ export function fetchOpenClawSessions({
   return data.sessions;
 }
 
-async function requestOrderedJson({ endpoint, ingestToken, fetchImpl, timeoutMs, phase, expectedStatus, payload }) {
-  const signal = AbortSignal.timeout(timeoutMs);
-  const failure = () => new Error(signal.aborted
-    ? `Ingest ${phase} request timed out`
-    : `Ingest ${phase} request failed`);
-  let response;
-  try {
-    response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${ingestToken}`,
-        ...(payload !== undefined && { "content-type": "application/json" }),
-      },
-      ...(payload !== undefined && { body: JSON.stringify(payload) }),
-      signal,
-      redirect: "error",
-    });
-  } catch {
-    throw failure();
-  }
-  if (response.status !== expectedStatus) {
-    void response.body?.cancel().catch(() => {});
-    throw new Error(`Ingest ${phase} request failed (${response.status})`);
-  }
+async function readBoundedOrderedJson(response, phase, failure) {
   const reader = response.body?.getReader();
   if (!reader) throw failure();
   const body = new Uint8Array(ORDERED_REPLY_MAX_BYTES);
@@ -154,6 +144,49 @@ async function requestOrderedJson({ endpoint, ingestToken, fetchImpl, timeoutMs,
   } finally {
     reader.releaseLock();
   }
+}
+
+async function requestOrderedJson({ endpoint, ingestToken, fetchImpl, timeoutMs, phase, expectedStatus, payload }) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const failure = (code) => new Error(signal.aborted
+    ? `Ingest ${phase} request timed out`
+    : `Ingest ${phase} request failed${TRANSPORT_FAILURE_CODES.has(code) ? ` (${code})` : ""}`);
+  let response;
+  try {
+    response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${ingestToken}`,
+        ...(payload !== undefined && { "content-type": "application/json" }),
+      },
+      ...(payload !== undefined && { body: JSON.stringify(payload) }),
+      signal,
+      redirect: "error",
+    });
+  } catch (error) {
+    throw failure(error?.cause?.code);
+  }
+  if (response.status !== expectedStatus) {
+    const knownCodes = ORDERED_ERROR_CODES.get(`${phase}:${response.status}`);
+    let detail = "";
+    if (knownCodes) {
+      // Error replies get the same deadline and byte cap as successful replies.
+      // Never pass through peer text or unknown codes, even on a known status.
+      const reply = await readBoundedOrderedJson(response, phase, failure).catch(() => null);
+      if (knownCodes.includes(reply?.code)) detail = `: ${reply.code}`;
+    } else {
+      void response.body?.cancel().catch(() => {});
+    }
+    throw new Error(`Ingest ${phase} request failed (${response.status})${detail}`);
+  }
+  return readBoundedOrderedJson(response, phase, failure);
+}
+
+function collectionFailureDetail(error) {
+  if (CLI_FAILURE_CODES.has(error?.code)) return error.code;
+  const status = error?.status;
+  if (Number.isInteger(status) && status > 0 && status <= 255) return `exit ${status}`;
+  return CLI_FAILURE_SIGNALS.has(error?.signal) ? error.signal : "";
 }
 
 export async function requestIngestTicket({ endpoint, ingestToken, fetchImpl = fetch, timeoutMs = TICKET_TIMEOUT_MS }) {
@@ -241,7 +274,8 @@ export async function runCollector({
     sessions = fetchOpenClawSessions({ openclawBin, activeMinutes, env, execFile, quietStderr: ordered });
   } catch (error) {
     if (!ordered) throw error;
-    throw new Error("OpenClaw session collection failed");
+    const detail = collectionFailureDetail(error);
+    throw new Error(`OpenClaw session collection failed${detail ? ` (${detail})` : ""}`);
   }
 
   stderr(`Found ${sessions.length} active sessions`);

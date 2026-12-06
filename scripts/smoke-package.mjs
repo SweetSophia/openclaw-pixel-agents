@@ -65,6 +65,11 @@ try {
   const tarball = join(destination, packed.filename);
   command([npmCli, 'install', '--prefix', consumer, '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', `${pkg.name}@file:${tarball}`]);
   const installed = join(consumer, 'node_modules', pkg.name);
+  assert(
+    !existsSync(join(consumer, 'node_modules', 'socket.io-client'))
+      && !existsSync(join(installed, 'node_modules', 'socket.io-client')),
+    'The prebuilt browser client must not require the Node client in installed production',
+  );
   assert((await readFile(join(installed, 'docs/agent-documents.md'))).length > 0, 'Installed document guide is not readable');
   assert((await readFile(join(installed, 'docs/image-attachments.md'))).length > 0, 'Installed image guide is not readable');
   assert.match(await readFile(join(installed, 'docs/configuration.md'), 'utf8'), /\]\(schedules\.md\)/);
@@ -134,8 +139,8 @@ try {
     headers: { Authorization: `Bearer ${generated.INGEST_API_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessions: [] }), signal: AbortSignal.timeout(5000) })).status, 200);
   const agents = async () => (await (await fetch(`${origin}/api/agents`, { signal: AbortSignal.timeout(5000) })).json()).agents;
-  const observeSocket = () => new Promise((accept, reject) => {
-    const socket = connectSocket(origin, { autoConnect: false, transports: ['websocket'], extraHeaders: { Origin: origin }, reconnection: false, timeout: 3000 });
+  const observeSocket = (transport = 'websocket') => new Promise((accept, reject) => {
+    const socket = connectSocket(origin, { autoConnect: false, transports: [transport], extraHeaders: { Origin: origin }, reconnection: false, timeout: 3000 });
     const timer = setTimeout(() => finish(Error('Timed out waiting for the installed server roster socket')), 5000);
     const finish = (error, snapshot) => { clearTimeout(timer); socket.disconnect(); error ? reject(error) : accept(snapshot); };
     socket.once('agents:update', snapshot => finish(undefined, snapshot));
@@ -259,7 +264,9 @@ try {
   await start(); await ingest();
   assert.deepEqual((await agents()).find(agent => agent.id === 'main').recipe, recipe);
   assert.equal((await agents()).find(agent => agent.id === 'researcher').name, 'Renamed without rebuilding');
-  assert.equal((await observeSocket()).find(agent => agent.id === 'researcher').name, 'Renamed without rebuilding');
+  for (const transport of ['polling', 'websocket']) {
+    assert.equal((await observeSocket(transport)).find(agent => agent.id === 'researcher').name, 'Renamed without rebuilding');
+  }
   await stop(); await writeRoster([main]); await start(); await ingest();
   assert.equal((await fetch(`${origin}/api/agents/main/toggle`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) })).status, 200);
   assert.deepEqual(JSON.parse(await readFile(join(generated.DATA_DIR, 'agent-prefs.json'), 'utf8')).researcher.recipe, customRecipe);

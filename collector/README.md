@@ -12,11 +12,23 @@ Use a collector and server build that both support ticket ordering. The version 
 2. Restart the office with `INGEST_ORDERING=ticket-v1`, then start the collector with `PIXEL_INGEST_ORDERING=ticket-v1` and resume the timer.
 3. Verify an applied push in the collector logs and a fresh `lastIngestAt` in the office status. Skipped stale or duplicate deliveries do not refresh this value.
 
-The collector requests a short-lived ticket before reading sessions. Once a newer issued attempt applies, an older delivery cannot replace it. A server restart invalidates outstanding tickets; the next scheduled run takes a new ticket and rereads OpenClaw. Do not pair an old payload with a new ticket after a timeout. Dry-run never checks office compatibility or obtains a ticket.
+The collector requests a ticket before reading sessions. It lasts 60 seconds in the issuing office process. Once a newer issued attempt applies, an older delivery cannot replace it. A server restart invalidates outstanding tickets; the next scheduled run takes a new ticket and rereads OpenClaw. Do not pair an old payload with a new ticket after a timeout. Dry-run never checks office compatibility or obtains a ticket.
 
 Keep one logical source per credential; ordering does not merge rosters, bind a credential to a physical host, or coordinate multiple office processes. At the supplied 15-second cadence the nominal load is eight authenticated requests/minute, versus four in legacy mode. Ticket issuance has a four-second deadline; CLI collection and snapshot delivery keep their ten-second deadlines. Ordered replies are capped at 4 KiB, and ordered collection does not forward raw CLI stderr. Both requests use the same `RATE_LIMIT_MAX` budget (default ten); check custom caps and account for extra/manual attempts.
 
 To roll back, pause and drain the collector again, return both ends to legacy mode on the new binaries, then resume. Legacy mode restores arrival-order behavior. Avoid reverting to a pre-ticket server binary until delayed ordered requests and intermediary retries have been drained; older binaries ignore the ticket field.
+
+### Troubleshoot ordered ingest
+
+| Collector diagnostic | What to check |
+|---|---|
+| Ticket request failed (404) | Verify the base URL and that the office build supports ticket issuance. |
+| Ticket or snapshot request failed (409): `ordering-disabled` | Check that ordering is enabled on both ends. A ticket request returning 409 without a code can also mean CLI polling still owns the roster. |
+| Snapshot request failed (400): `malformed-ticket` | Verify matching collector and office builds and modes. This also happens when a legacy collector sends an unticketed request to an ordered office. |
+| Snapshot request failed (409): `invalid-ticket` or `ticket-payload-conflict` | Discard the batch. The ticket is invalid or was consumed by a different snapshot; the next run starts a new collection. |
+| Ticket request failed (503): `ticket-capacity` | Let outstanding tickets expire and check for overlapping schedules or excess manual runs. |
+
+Ordered diagnostics show only known protocol or transport codes, bounded numeric exit statuses, and known termination signals. Raw peer errors and CLI stderr remain private, including on an ordered dry run.
 
 ## Requirements
 

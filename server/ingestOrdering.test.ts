@@ -39,15 +39,18 @@ describe("ingest ticket ordering", () => {
     expect(ordering.submit(second, newer, () => 2)).toEqual({ outcome: "applied", value: 2 });
   });
 
-  it("distinguishes duplicate and conflicting retries after another ticket applies", () => {
+  it("distinguishes retries without moving the latest applied ordinal back", () => {
     const ordering = createIngestOrdering();
     const first = ordering.issue()!;
-    const second = ordering.issue()!;
+    const pending = ordering.issue()!;
+    const latest = ordering.issue()!;
     ordering.submit(first, older, () => {});
-    ordering.submit(second, newer, () => {});
+    ordering.submit(latest, newer, () => {});
     expect(ordering.submit(first, [{ ...older[0]! }], mustNotApply)).toEqual({ outcome: "duplicate" });
+    expect(ordering.submit(pending, older, mustNotApply)).toEqual({ outcome: "stale" });
     expect(ordering.submit(first, newer, mustNotApply)).toEqual({ outcome: "ticket-payload-conflict" });
-    expect(ordering.submit(second, newer, mustNotApply)).toEqual({ outcome: "duplicate" });
+    expect(ordering.submit(pending, older, mustNotApply)).toEqual({ outcome: "stale" });
+    expect(ordering.submit(latest, newer, mustNotApply)).toEqual({ outcome: "duplicate" });
   });
 
   it("does not evict live tickets at capacity and accepts new attempts after exact expiry", () => {
@@ -61,9 +64,17 @@ describe("ingest ticket ordering", () => {
     expect(ordering.submit(tickets[0]!, [], () => undefined).outcome).toBe("applied");
     expect(ordering.issue()).toBeNull();
     elapsed = 60_000;
-    expect(ordering.submit(tickets[0]!, [], mustNotApply)).toEqual({ outcome: "invalid-ticket" });
     const next = ordering.issue()!;
+    expect(isIngestTicket(next)).toBe(true);
     expect(ordering.submit(next, [], () => undefined).outcome).toBe("applied");
+  });
+
+  it("rejects an expired submission without waiting for another issuance", () => {
+    let elapsed = 0;
+    const ordering = createIngestOrdering(() => elapsed);
+    const ticket = ordering.issue()!;
+    elapsed = 60_000;
+    expect(ordering.submit(ticket, [], mustNotApply)).toEqual({ outcome: "invalid-ticket" });
   });
 
   it("rejects a previous-process ticket before accepting a fresh one", () => {

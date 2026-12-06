@@ -49,6 +49,9 @@ afterEach(async () => {
 describe("server-ordered ingest", () => {
   it("preserves the newer public roster, ingest time and broadcast count on late delivery and retry", async () => {
     const { http, issue, submit, io } = await office();
+    const { logger } = await import("./logger");
+    const info = vi.spyOn(logger, "info");
+    const warn = vi.spyOn(logger, "warn");
     const broadcasts = vi.spyOn(io, "emit");
     const earlier = await issue();
     const later = await issue();
@@ -67,6 +70,9 @@ describe("server-ordered ingest", () => {
     await http.get("/api/agents").expect(200).expect(appliedRoster);
     await http.get("/api/status").expect(200).expect(({ body }) => expect(body.lastIngestAt).toBe(1_800_000_000_000));
     expect(broadcasts.mock.calls.filter(([event]) => event === "agents:update")).toHaveLength(1);
+    expect(info).toHaveBeenCalledWith({ subsystem: "ingest", outcome: "stale" }, "ingest snapshot skipped");
+    expect(info).toHaveBeenCalledWith({ subsystem: "ingest", outcome: "duplicate" }, "ingest snapshot skipped");
+    expect(warn).toHaveBeenCalledWith({ subsystem: "ingest", outcome: "ticket-payload-conflict" }, "ingest snapshot rejected");
   });
 
   it("keeps tickets usable after invalid payloads and applies an explicitly empty snapshot", async () => {
@@ -151,6 +157,25 @@ describe("server-ordered ingest", () => {
     await submit({ ticket, sessions: [] }).expect(200);
     await http.post(ticketPath).set("Authorization", auth).type("json").send("{").expect(429);
     await http.post(snapshotPath).set("Authorization", auth).type("json").send("{").expect(429);
+  });
+
+  it("keeps a rolling shared budget without counting rejected requests again", async () => {
+    const { http, issue, submit } = await office({ budget: "2" });
+    const start = 1_800_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    const ticket = await issue();
+    clock.mockReturnValue(start + 10_000);
+    await submit({ ticket, sessions: [] }).expect(200);
+    const nextTicket = () => http.post(ticketPath).set("Authorization", auth);
+
+    clock.mockReturnValue(start + 20_000);
+    await nextTicket().expect(429).expect("Retry-After", "40")
+      .expect("X-RateLimit-Limit", "2").expect("X-RateLimit-Remaining", "0");
+    clock.mockReturnValue(start + 60_000);
+    await nextTicket().expect(201);
+    await nextTicket().expect(429).expect("Retry-After", "10");
+    clock.mockReturnValue(start + 70_000);
+    await nextTicket().expect(201);
   });
 
   it("fits a window of four normal collector cycles within the default shared limit", async () => {

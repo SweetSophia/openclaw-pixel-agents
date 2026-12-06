@@ -9,6 +9,7 @@
 import { execFile } from "node:child_process";
 import { isIP } from "node:net";
 import express, { type Response } from "express";
+import { ipKeyGenerator, rateLimit, type RateLimitInfo } from "express-rate-limit";
 import helmet from "helmet";
 import { createServer } from "http";
 import { Server as SocketIOServer } from "socket.io";
@@ -252,10 +253,46 @@ app.use("/api/control", (_req, res, next) => { res.setHeader("Cache-Control", "n
 // bounded-but-still-expensive body buffering/parsing. Ingest has its own
 // pre-auth budget; all other writes retain the existing Origin boundary and
 // then enter their per-IP write budget.
-// CodeQL models only supported third-party limiter packages; the HTTP tests in
-// rateLimit.test.ts pin both custom guards' thresholds and pre-parser order.
-// codeql[js/missing-rate-limiting]
-app.use("/api/ingest/agents", ingestPreAuthRateLimiter);
+const RATE_LIMIT_WINDOW_MS = 60_000;
+app.use("/api/ingest/agents", requireConfiguredIngest, rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  skip: req => req.method !== "POST",
+  keyGenerator: (req, res) => {
+    const authenticated = authenticateIngest(req, res);
+    res.locals.ingestRateLimit = authenticated ? RATE_LIMIT_MAX : PRE_AUTH_RATE_LIMIT_MAX;
+    return authenticated
+      ? ingestPostAuthRateKey(req)
+      : `preauth:${ipKeyGenerator(req.ip || "unknown", false)}`;
+  },
+  limit: (_req, res) => res.locals.ingestRateLimit,
+  // Keep the existing in-process sliding windows. The middleware enforces
+  // their admission result before either request body is parsed.
+  store: {
+    localKeys: true,
+    increment(key) {
+      const authenticated = key.startsWith("ingest:");
+      const limit = authenticated ? RATE_LIMIT_MAX : PRE_AUTH_RATE_LIMIT_MAX;
+      const now = Date.now();
+      const decision = takeRateLimit(authenticated ? ingestRateBuckets : ingestPreAuthBuckets, key, limit, now);
+      return decision.allowed
+        ? { totalHits: limit - decision.remaining, resetTime: undefined }
+        : { totalHits: limit + 1, resetTime: new Date(now + decision.retryAfterSeconds * 1000) };
+    },
+    decrement() { /* Admitted attempts aren't refunded based on the response. */ },
+    resetKey(key) {
+      ingestRateBuckets.delete(key);
+      ingestPreAuthBuckets.delete(key);
+    },
+  },
+  legacyHeaders: false,
+  standardHeaders: false,
+  handler: (req, res) => {
+    // express-rate-limit sets the default request property before calling this handler.
+    const { limit, resetTime } = (req as express.Request & { rateLimit: RateLimitInfo }).rateLimit;
+    const retryAfterSeconds = resetTime ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000)) : 1;
+    sendRateLimitResponse(res, { allowed: false, limit, remaining: 0, retryAfterSeconds });
+  },
+}));
 // codeql[js/missing-rate-limiting]
 app.use("/api", apiMutationGuard);
 const ordinaryJson = express.json({ limit: "100kb" });
@@ -1179,7 +1216,6 @@ function parseRateLimitMax(name: string, fallback: number): number {
   return value;
 }
 
-const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = parseRateLimitMax("RATE_LIMIT_MAX", 10);
 const PRE_AUTH_RATE_LIMIT_MAX = parseRateLimitMax("PRE_AUTH_RATE_LIMIT_MAX", 5);
 // A cold office loads roughly 80 static assets; allow several browsers sharing one IP.
@@ -1201,8 +1237,8 @@ function takeRateLimit(
   buckets: Map<string, number[]>,
   key: string,
   limit: number,
+  now = Date.now(),
 ): RateLimitDecision {
-  const now = Date.now();
   const windowStart = now - RATE_LIMIT_WINDOW_MS;
   const recent = (buckets.get(key) || []).filter(timestamp => timestamp > windowStart);
 
@@ -1285,16 +1321,6 @@ const ingestPruneTimer = setInterval(() => {
 }, RATE_LIMIT_WINDOW_MS);
 ingestPruneTimer.unref?.();
 
-/**
- * Check the pre-auth rate limit for a request and return the remaining budget
- * or the backoff duration for a 429 response.
- * Keyed on req.ip — trusts X-Forwarded-For only behind an explicit proxy.
- */
-function checkPreAuthRateLimit(req: express.Request): RateLimitDecision {
-  const ip = req.ip || "unknown";
-  return takeRateLimit(ingestPreAuthBuckets, `preauth:${ip}`, PRE_AUTH_RATE_LIMIT_MAX);
-}
-
 function ingestPostAuthRateKey(req: express.Request): string {
   const rawKey = req.headers.authorization || req.ip || "unknown";
   let hash = 0;
@@ -1304,38 +1330,14 @@ function ingestPostAuthRateKey(req: express.Request): string {
   return `ingest:${hash}`;
 }
 
-function checkPostAuthRateLimit(req: express.Request): RateLimitDecision {
-  return takeRateLimit(ingestRateBuckets, ingestPostAuthRateKey(req), RATE_LIMIT_MAX);
-}
-
-function ingestPreAuthRateLimiter(
+function requireConfiguredIngest(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction,
 ): void {
-  if (req.method !== "POST") { next(); return; }
   // Preserve the existing 501 contract while rejecting before JSON parsing.
-  if (!INGEST_TOKEN) {
+  if (req.method === "POST" && !INGEST_TOKEN) {
     res.status(501).json({ error: "Ingest not configured (no INGEST_API_TOKEN)" });
-    return;
-  }
-  // Classify the bearer header before body parsing so valid collectors bypass
-  // the failed-attempt bucket while invalid or missing credentials remain
-  // bounded. Valid tokens still spend the post-auth budget here so malformed
-  // JSON cannot skip throttling. authenticateIngest hashes both configured
-  // and provided values to fixed-length digests before the timing-safe comparison.
-  if (authenticateIngest(req, res)) {
-    const postAuth = checkPostAuthRateLimit(req);
-    if (!postAuth.allowed) {
-      sendRateLimitResponse(res, postAuth);
-      return;
-    }
-    next();
-    return;
-  }
-  const decision = checkPreAuthRateLimit(req);
-  if (!decision.allowed) {
-    sendRateLimitResponse(res, decision);
     return;
   }
   next();
@@ -1355,8 +1357,7 @@ function requireActiveIngest(req: express.Request, res: Response, next: express.
   next();
 }
 
-// Both routes share ingestPreAuthRateLimiter before JSON parsing.
-// codeql[js/missing-rate-limiting]
+// Both routes share the ingest limiter before JSON parsing.
 app.post(INGEST_TICKET_PATH, requireActiveIngest, (_req, res) => {
   if (!ingestOrdering) {
     res.status(409).json({ code: "ordering-disabled", error: "Ordered ingest is disabled" });
@@ -1370,8 +1371,6 @@ app.post(INGEST_TICKET_PATH, requireActiveIngest, (_req, res) => {
   res.set("Cache-Control", "no-store").status(201).json({ ticket });
 });
 
-// CodeQL cannot infer the repository's custom sliding-window middleware.
-// codeql[js/missing-rate-limiting]
 app.post("/api/ingest/agents", requireActiveIngest, (req, res) => {
   const ticket: unknown = req.body?.ticket;
   if (!ingestOrdering && Object.prototype.hasOwnProperty.call(req.body ?? {}, "ticket")) {
@@ -1413,9 +1412,12 @@ app.post("/api/ingest/agents", requireActiveIngest, (req, res) => {
     ? ingestOrdering.submit(ticket, parsed, apply)
     : null;
   if (result && result.outcome !== "applied") {
+    const context = { subsystem: "ingest", outcome: result.outcome };
     if (result.outcome === "stale" || result.outcome === "duplicate") {
+      logger.info(context, "ingest snapshot skipped");
       res.json({ ok: true, outcome: result.outcome });
     } else {
+      logger.warn(context, "ingest snapshot rejected");
       const error = result.outcome === "invalid-ticket" ? "Ingest ticket is no longer valid" : "Ingest ticket was used with different sessions";
       res.status(409).json({ code: result.outcome, error });
     }
