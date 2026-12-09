@@ -142,6 +142,7 @@ describe("server-ordered ingest", () => {
   it("preserves the no-token response before parsing the ticket request", async () => {
     const { http } = await office({ configured: false });
     await http.post(ticketPath).type("json").send("{").expect(501);
+    await http.post(ticketPath + "/other").expect(403);
   });
 
   it("shares the pre-auth budget and does not exempt unrelated paths from Origin checks", async () => {
@@ -149,6 +150,16 @@ describe("server-ordered ingest", () => {
     await http.post(snapshotPath).expect(401);
     await http.post(ticketPath).type("json").send("{").expect(429);
     await http.post(ticketPath + "/other").set("Authorization", auth).expect(403);
+  });
+
+  it.each([false, true])("keeps unrelated routes out of the ingest budget (authenticated: %s)", async (authenticated) => {
+    const { http } = await office({ preAuth: "1", budget: "1" });
+    const unrelated = http.post(ticketPath + "/other");
+    if (authenticated) unrelated.set("Authorization", auth);
+    await unrelated.expect(403);
+    const ticketRequest = http.post(ticketPath);
+    if (authenticated) ticketRequest.set("Authorization", auth);
+    await ticketRequest.expect(authenticated ? 201 : 401);
   });
 
   it("shares the authenticated budget across ticket issuance and snapshot parsing", async () => {

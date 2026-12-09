@@ -254,9 +254,10 @@ app.use("/api/control", (_req, res, next) => { res.setHeader("Cache-Control", "n
 // pre-auth budget; all other writes retain the existing Origin boundary and
 // then enter their per-IP write budget.
 const RATE_LIMIT_WINDOW_MS = 60_000;
-app.use("/api/ingest/agents", requireConfiguredIngest, rateLimit({
+const INGEST_SNAPSHOT_PATH = "/api/ingest/agents";
+// Match only the two ingest POST routes, not other paths under the same prefix.
+app.post([INGEST_SNAPSHOT_PATH, INGEST_TICKET_PATH], requireConfiguredIngest, rateLimit({
   windowMs: RATE_LIMIT_WINDOW_MS,
-  skip: req => req.method !== "POST",
   keyGenerator: (req, res) => {
     const authenticated = authenticateIngest(req, res);
     res.locals.ingestRateLimit = authenticated ? RATE_LIMIT_MAX : PRE_AUTH_RATE_LIMIT_MAX;
@@ -1331,12 +1332,12 @@ function ingestPostAuthRateKey(req: express.Request): string {
 }
 
 function requireConfiguredIngest(
-  req: express.Request,
+  _req: express.Request,
   res: express.Response,
   next: express.NextFunction,
 ): void {
   // Preserve the existing 501 contract while rejecting before JSON parsing.
-  if (req.method === "POST" && !INGEST_TOKEN) {
+  if (!INGEST_TOKEN) {
     res.status(501).json({ error: "Ingest not configured (no INGEST_API_TOKEN)" });
     return;
   }
@@ -1371,7 +1372,7 @@ app.post(INGEST_TICKET_PATH, requireActiveIngest, (_req, res) => {
   res.set("Cache-Control", "no-store").status(201).json({ ticket });
 });
 
-app.post("/api/ingest/agents", requireActiveIngest, (req, res) => {
+app.post(INGEST_SNAPSHOT_PATH, requireActiveIngest, (req, res) => {
   const ticket: unknown = req.body?.ticket;
   if (!ingestOrdering && Object.prototype.hasOwnProperty.call(req.body ?? {}, "ticket")) {
     res.status(409).json({ code: "ordering-disabled", error: "Ordered ingest is disabled" });
@@ -1440,7 +1441,7 @@ const MUTATING_API_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 function apiMutationGuard(req: express.Request, res: express.Response, next: express.NextFunction): void {
   if (!MUTATING_API_METHODS.has(req.method)) return next();
   // Ingest has its own pre-auth middleware and authenticated per-token budget.
-  if (req.path === "/ingest/agents" || req.path === INGEST_TICKET_PATH.slice("/api".length)) return next();
+  if (req.path === INGEST_SNAPSHOT_PATH.slice("/api".length) || req.path === INGEST_TICKET_PATH.slice("/api".length)) return next();
   if (!isOriginAllowed(req.headers.origin, corsConfig)) {
     res.status(403).json({ error: "Forbidden origin" });
     return;

@@ -139,7 +139,7 @@ The mounted file must be readable by the image's non-root account; do not make s
 | `INGEST_API_TOKEN` | None | Independent shared secret required for ingest ownership. |
 | `INGEST_ORDERING` | `legacy` | `legacy` or `ticket-v1`; invalid explicit values stop startup. `ticket-v1` requires the matching collector mode; see [ordered ingest](../collector/README.md#ordered-ingest). |
 | `RATE_LIMIT_MAX` | `10` | Authenticated ingest requests per minute per token. Ticket issuance and snapshot submission share this budget. |
-| `PRE_AUTH_RATE_LIMIT_MAX` | `5` | Ingest attempts per minute per IP before authentication. |
+| `PRE_AUTH_RATE_LIMIT_MAX` | `5` | Ticket and snapshot POSTs with missing or invalid credentials per minute per IP, enforced before JSON parsing. |
 | `PUBLIC_GET_RATE_LIMIT_MAX` | `512` | Static/SPA GET and HEAD requests per minute per IP. `/api/*` and `/socket.io/*` are exempt; several cold browsers may share an IP. |
 | `PREFS_WRITE_RATE_LIMIT_MAX` | `60` | Non-layout API mutations per minute per IP. |
 | `LAYOUT_WRITE_RATE_LIMIT_MAX` | `90` | Layout mutations per minute per IP. |
