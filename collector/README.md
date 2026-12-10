@@ -20,15 +20,25 @@ To roll back, pause and drain the collector again, return both ends to legacy mo
 
 ### Troubleshoot ordered ingest
 
+The collector log prefixes failures with `Pixel agents collector failed:`. Match the request phase and, when present, the code after the HTTP status.
+
 | Collector diagnostic | What to check |
 |---|---|
-| Ticket request failed (404) | Verify the base URL and that the office build supports ticket issuance. |
-| Ticket or snapshot request failed (409): `ordering-disabled` | Check that ordering is enabled on both ends. A ticket request returning 409 without a code can also mean CLI polling still owns the roster. |
-| Snapshot request failed (400): `malformed-ticket` | Verify matching collector and office builds and modes. This also happens when a legacy collector sends an unticketed request to an ordered office. |
-| Snapshot request failed (409): `invalid-ticket` or `ticket-payload-conflict` | Discard the batch. The ticket is invalid or was consumed by a different snapshot; the next run starts a new collection. |
-| Ticket request failed (503): `ticket-capacity` | Let outstanding tickets expire and check for overlapping schedules or excess manual runs. |
+| `Ingest ticket request failed (403)` or `Ingest ticket request failed (404)` | Check the office build, destination URL and proxy prefix. A production office older than ticket support can return 403 because it treats the ticket request as an ordinary API write without a browser Origin. A missing or misrouted ticket endpoint can return 404. |
+| `Ingest ticket request failed (401)` or `Ingest snapshot request failed (401)` | Check that the collector token matches the configured office token. Do not copy token values into logs or bug reports. |
+| `Ingest ticket request failed (501)` or `Ingest snapshot request failed (501)` | The office has no ingest token configured. Verify `INGEST_API_TOKEN` on the office. |
+| `Ingest ticket request failed (409): ordering-disabled` or `Ingest snapshot request failed (409): ordering-disabled` | Verify that both builds support ordered ingest and both sides are set to `ticket-v1`. |
+| `Ingest ticket request failed (409)` or `Ingest snapshot request failed (409)` without a code | Check `/api/status` to see whether CLI polling still owns the roster. |
+| `Ingest failed (400): {"code":"malformed-ticket",` (prefix) | A legacy collector sent an unticketed request to an ordered office. Verify the collector build and set `PIXEL_INGEST_ORDERING=ticket-v1` before resuming the schedule. |
+| `Ingest snapshot request failed (400)` without a code | Check the snapshot against the [office roster and ingestion rules](../docs/configuration.md#custom-agent-rosters). An unknown agent ID or invalid session field rejects the entire snapshot. |
+| `Ingest snapshot request failed (409): invalid-ticket` or `Ingest snapshot request failed (409): ticket-payload-conflict` | Discard the batch. The ticket is invalid or was consumed by a different snapshot. The next run starts a new collection. |
+| `Ingest ticket request failed (429)` or `Ingest snapshot request failed (429)` | Both phases spend the same budget. Check for overlapping runs and compare their cadence with `RATE_LIMIT_MAX`. Let the window clear before starting a fresh collection. |
+| `Ingest ticket request failed (503): ticket-capacity` | With a high custom request limit, all 64 ticket records can be in use. Let them expire and check for overlapping runs. At the default limit, expect a 429 first. |
+| `Ingest ticket request timed out` or `Ingest snapshot request timed out` | Check connectivity and office/proxy logs for the failed phase. After a submission timeout, do not resend the previous batch with a new ticket. |
+| `Ingest ticket request failed (ECONNREFUSED)` or `Ingest snapshot request failed (ECONNREFUSED)` | Check the destination port and whether the office or proxy is listening. Other known transport codes can identify DNS or TLS errors. |
+| `OpenClaw session collection failed (invalid-output)` or `OpenClaw session collection failed (missing-sessions)` | Check that the configured OpenClaw executable returns valid JSON with a `sessions` array. The collector does not submit a snapshot on either error. |
 
-Ordered diagnostics show only known protocol or transport codes, bounded numeric exit statuses, and known termination signals. Raw peer errors and CLI stderr remain private, including on an ordered dry run.
+Ordered diagnostics use fixed output labels, known protocol or transport codes, bounded numeric exit statuses, and known termination signals. Raw peer errors, invalid CLI output, and CLI stderr remain private, including during an ordered dry run.
 
 ## Requirements
 

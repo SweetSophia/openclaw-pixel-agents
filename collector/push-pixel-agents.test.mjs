@@ -197,6 +197,20 @@ describe("ordered collector", () => {
     expect(requests).toBe(1);
   });
 
+  it.each([
+    ["invalid-output", "fixture-private-session-output"],
+    ["missing-sessions", '{"detail":"fixture-private-session-output"}'],
+  ])("diagnoses %s from the CLI without exposing its output or posting a snapshot", async (detail, raw) => {
+    let requests = 0;
+    await expect(runCollector({
+      argv: [], env,
+      execFile: () => raw,
+      fetchImpl: async () => { requests++; return Response.json({ ticket: fixtureTicket }, { status: 201 }); },
+      stderr: () => {},
+    })).rejects.toMatchObject({ message: `OpenClaw session collection failed (${detail})` });
+    expect(requests).toBe(1);
+  });
+
   it.skipIf(process.platform === "win32").each([0, 1])("keeps real child stderr out of collector logs (CLI status %s)", async code => {
     const dir = await mkdtemp(join(tmpdir(), "pixel-ordered-stderr-"));
     const cli = join(dir, "synthetic-cli");

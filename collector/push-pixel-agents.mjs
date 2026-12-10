@@ -86,6 +86,8 @@ export function getIngestEndpoint(pixelUrl, path = "/api/ingest/agents") {
   return endpoint;
 }
 
+class MissingSessionsError extends Error {}
+
 export function fetchOpenClawSessions({
   openclawBin,
   activeMinutes,
@@ -115,7 +117,7 @@ export function fetchOpenClawSessions({
 
   const data = JSON.parse(raw);
   if (!Array.isArray(data?.sessions)) {
-    throw new Error("OpenClaw sessions JSON must contain a sessions array");
+    throw new MissingSessionsError("OpenClaw sessions JSON must contain a sessions array");
   }
   return data.sessions;
 }
@@ -183,6 +185,9 @@ async function requestOrderedJson({ endpoint, ingestToken, fetchImpl, timeoutMs,
 }
 
 function collectionFailureDetail(error) {
+  // JSON.parse errors can include the child's stdout; emit only a fixed label.
+  if (error instanceof SyntaxError) return "invalid-output";
+  if (error instanceof MissingSessionsError) return "missing-sessions";
   if (CLI_FAILURE_CODES.has(error?.code)) return error.code;
   const status = error?.status;
   if (Number.isInteger(status) && status > 0 && status <= 255) return `exit ${status}`;
