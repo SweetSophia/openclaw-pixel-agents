@@ -19,7 +19,7 @@ async function office(options: { ordering?: "legacy" | "ticket-v1"; source?: "in
   vi.stubEnv("DATA_SOURCE", options.source ?? "ingest");
   vi.stubEnv("INGEST_ORDERING", options.ordering ?? "ticket-v1");
   vi.stubEnv("INGEST_API_TOKEN", options.configured === false ? "" : auth.slice(7));
-  vi.stubEnv("RATE_LIMIT_MAX", options.budget ?? "10");
+  vi.stubEnv("RATE_LIMIT_MAX", options.budget);
   vi.stubEnv("PRE_AUTH_RATE_LIMIT_MAX", options.preAuth ?? "5");
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("CORS_ORIGIN", "https://pixel.test");

@@ -39,17 +39,20 @@ describe("ingest ticket ordering", () => {
     expect(ordering.submit(second, newer, () => 2)).toEqual({ outcome: "applied", value: 2 });
   });
 
-  it("distinguishes retries without moving the latest applied ordinal back", () => {
+  it("does not rewind the applied ordinal on duplicate, conflicting, or stale deliveries", () => {
     const ordering = createIngestOrdering();
     const first = ordering.issue()!;
     const pending = ordering.issue()!;
+    const intermediate = ordering.issue()!;
     const latest = ordering.issue()!;
     ordering.submit(first, older, () => {});
     ordering.submit(latest, newer, () => {});
     expect(ordering.submit(first, [{ ...older[0]! }], mustNotApply)).toEqual({ outcome: "duplicate" });
     expect(ordering.submit(pending, older, mustNotApply)).toEqual({ outcome: "stale" });
+    expect(ordering.submit(intermediate, older, mustNotApply)).toEqual({ outcome: "stale" });
     expect(ordering.submit(first, newer, mustNotApply)).toEqual({ outcome: "ticket-payload-conflict" });
     expect(ordering.submit(pending, older, mustNotApply)).toEqual({ outcome: "stale" });
+    expect(ordering.submit(intermediate, older, mustNotApply)).toEqual({ outcome: "stale" });
     expect(ordering.submit(latest, newer, mustNotApply)).toEqual({ outcome: "duplicate" });
   });
 
