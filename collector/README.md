@@ -14,13 +14,13 @@ Use a collector and server build that both support ticket ordering. The version 
 
 The collector requests a ticket before reading sessions. It lasts 60 seconds in the issuing office process. Once a newer issued attempt applies, an older delivery cannot replace it. A server restart invalidates outstanding tickets; the next scheduled run takes a new ticket and rereads OpenClaw. Do not pair an old payload with a new ticket after a timeout. Dry-run never checks office compatibility or obtains a ticket.
 
-Keep one logical source per credential; ordering does not merge rosters, bind a credential to a physical host, or coordinate multiple office processes. At the supplied 15-second cadence the nominal load is eight authenticated requests/minute, versus four in legacy mode. Ticket issuance has a four-second deadline; CLI collection and snapshot delivery keep their ten-second deadlines. Ordered replies are capped at 4 KiB, and ordered collection does not forward raw CLI stderr. Both requests use the same `RATE_LIMIT_MAX` budget (default ten); check custom caps and account for extra/manual attempts.
+Keep one logical source per credential; ordering does not merge rosters, bind a credential to a physical host, or coordinate multiple office processes. At the supplied 15-second cadence the nominal load is eight authenticated requests/minute, versus four in legacy mode. Ticket issuance has a four-second deadline; CLI collection and snapshot delivery keep their ten-second deadlines. Ordered replies are capped at 4 KiB, and ordered collection does not forward raw CLI stderr. Both authenticated requests share the `RATE_LIMIT_MAX` budget (default ten per minute); check custom caps and account for extra/manual attempts.
 
 To roll back, pause and drain the collector again, return both ends to legacy mode on the new binaries, then resume. Legacy mode restores arrival-order behavior. Avoid reverting to a pre-ticket server binary until delayed ordered requests and intermediary retries have been drained; older binaries ignore the ticket field.
 
 ### Troubleshoot ordered ingest
 
-The collector log prefixes failures with `Pixel agents collector failed:`. Match the request phase and, when present, the code after the HTTP status.
+The collector log prefixes failures with `Pixel agents collector failed:`. For HTTP failures, match the request phase and status, plus the code if shown.
 
 | Collector diagnostic | What to check |
 |---|---|
@@ -31,11 +31,13 @@ The collector log prefixes failures with `Pixel agents collector failed:`. Match
 | `Ingest ticket request failed (409)` or `Ingest snapshot request failed (409)` without a code | Check `/api/status` to see whether CLI polling still owns the roster. |
 | `Ingest failed (400): {"code":"malformed-ticket",` (prefix) | A legacy collector sent an unticketed request to an ordered office. Verify the collector build and set `PIXEL_INGEST_ORDERING=ticket-v1` before resuming the schedule. |
 | `Ingest snapshot request failed (400)` without a code | Check the snapshot against the [office roster and ingestion rules](../docs/configuration.md#custom-agent-rosters). An unknown agent ID or invalid session field rejects the entire snapshot. |
+| `Ingest snapshot request failed (413)` | The office rejects the whole snapshot if it contains more than 50 sessions or its JSON body exceeds 100 KiB. Reduce `ACTIVE_MINUTES` and start a fresh collection. If the batch fits both limits, check the proxy's request-size limit. |
 | `Ingest snapshot request failed (409): invalid-ticket` or `Ingest snapshot request failed (409): ticket-payload-conflict` | Discard the batch. The ticket is invalid or was consumed by a different snapshot. The next run starts a new collection. |
-| `Ingest ticket request failed (429)` or `Ingest snapshot request failed (429)` | Both phases spend the same budget. Check for overlapping runs and compare their cadence with `RATE_LIMIT_MAX`. Let the window clear before starting a fresh collection. |
+| `Ingest ticket request failed (429)` or `Ingest snapshot request failed (429)` | Check the token first, especially after a 401. Requests with missing or invalid tokens share `PRE_AUTH_RATE_LIMIT_MAX` across both routes (default five per minute per IP). Authenticated requests share `RATE_LIMIT_MAX` (default ten per minute per token). With a valid token, check for overlapping runs. Let the relevant window clear before starting a fresh collection. |
 | `Ingest ticket request failed (503): ticket-capacity` | With a high custom request limit, all 64 ticket records can be in use. Let them expire and check for overlapping runs. At the default limit, expect a 429 first. |
 | `Ingest ticket request timed out` or `Ingest snapshot request timed out` | Check connectivity and office/proxy logs for the failed phase. After a submission timeout, do not resend the previous batch with a new ticket. |
 | `Ingest ticket request failed (ECONNREFUSED)` or `Ingest snapshot request failed (ECONNREFUSED)` | Check the destination port and whether the office or proxy is listening. Other known transport codes can identify DNS or TLS errors. |
+| `Invalid ingest ticket response` or `Invalid ordered ingest response` | The office returned a success status but its JSON did not match the ticket or snapshot reply format. Check that both builds support the same protocol and that the proxy routes to the intended office without rewriting the reply. Do not resend an old snapshot with a new ticket. |
 | `OpenClaw session collection failed (invalid-output)` or `OpenClaw session collection failed (missing-sessions)` | Check that the configured OpenClaw executable returns valid JSON with a `sessions` array. The collector does not submit a snapshot on either error. |
 
 Ordered diagnostics use fixed output labels, known protocol or transport codes, bounded numeric exit statuses, and known termination signals. Raw peer errors, invalid CLI output, and CLI stderr remain private, including during an ordered dry run.
