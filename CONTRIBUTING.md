@@ -156,7 +156,7 @@ or authorize publication, deployment or activation.
 
 `npm run test:package` installs the actual tarball with production dependencies in a disposable directory and checks setup instructions with lifecycle scripts disabled, a separately enabled foreground install notice, configured startup, assets, key generation and restart persistence. Both setup and the notice must leave office data/configuration untouched. It does not contact a real Gateway or publish anything. Run it after building whenever package files, startup or deployment setup changes.
 
-See [the release guide](docs/releases.md) for the `NPM_TOKEN` secret and stable GitHub Release publication. A pull request never publishes to npm.
+See [the release guide](docs/releases.md) for npm Trusted Publishing setup and stable GitHub Release publication. A pull request never publishes to npm.
 
 For guided-configuration changes, also test `node bin/openclaw-pixel-agents.mjs configure` in a real terminal, for local and remote modes and with optional private access. Explicitly choose disposable private paths for both the output directory and `DATA_DIR` instead of saving into your real home defaults. Confirm preview precedes any files, tokens stay hidden, default-no/EOF/Ctrl+C create nothing, existing destinations are refused, and saved files are private. Use synthetic endpoints and paths; the wizard must not execute OpenClaw or contact a Gateway. Run `npm run test:package` after building to exercise installed modules, generated config startup and matching ingest tokens with scripts disabled. Repeat the real-terminal check against the installed tarball; automated prompt tests are not terminal qualification. No real task or live pairing is needed.
 

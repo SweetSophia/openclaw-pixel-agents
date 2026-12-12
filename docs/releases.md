@@ -2,13 +2,23 @@
 
 The package name is `openclaw-pixel-agents`. Merging a pull request or pushing a tag alone does not publish it. The workflow runs only when a **stable GitHub Release is published**.
 
-## One-time setup
+## Set up npm Trusted Publishing
 
-1. Confirm your npm account can publish the package name. A registry 404 does not reserve it. First publication establishes ownership; later versions require an owner or authorized maintainer.
-2. Create a granular npm token with **Read and write (publish and stage)** package permission. Enable **Bypass two-factor authentication** for unattended publishing, set an expiration, and restrict it to this package once it exists. A stage-only token cannot run this workflow. For the first unscoped publication, ensure your token can create the name; if your token policy cannot authorize creation, publish the first version interactively and then scope the CI token to it. See [npm's token instructions](https://docs.npmjs.com/creating-and-viewing-access-tokens/).
-3. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**. Name it exactly **`NPM_TOKEN`** and paste the token as its value. Do not commit or share the token in chat.
+Set this up on [npmjs.com](https://www.npmjs.com/package/openclaw-pixel-agents) with the npm account that maintains the existing package and has [two-factor authentication](https://docs.npmjs.com/configuring-two-factor-authentication/) enabled. You do not need an npm organization, a local npm CLI, or a GitHub Actions secret.
 
-The token reaches only the final publish step. The workflow requests an OIDC identity for npm provenance and never runs on pull requests.
+Wait until the Trusted Publishing workflow is merged and the next release has passed review and is ready to publish. npm requires the first successful publish within [two days of creating the connection](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry).
+
+On the npm package page, open **Settings → Trusted publishing**, select **GitHub Actions**, and enter:
+
+| Field | Value |
+| --- | --- |
+| Organization or user | `SweetSophia` |
+| Repository | `openclaw-pixel-agents` |
+| Workflow filename | `publish.yml` |
+| Environment name | Leave blank |
+| Allowed actions | Enable direct `npm publish`; stage-only is not enough for this workflow |
+
+Save the publisher before publishing the next GitHub Release. Compare the saved fields with the table: [npm does not verify the connection at save time](https://docs.npmjs.com/trusted-publishers/#troubleshooting). If you cannot access package settings, an npm maintainer must do this step. After confirming the first Trusted Publishing publication below, remove the old `NPM_TOKEN` Actions secret if nothing else uses it and revoke the obsolete automation token.
 
 ## Prepare a version
 
@@ -26,7 +36,7 @@ The token reaches only the final publish step. The workflow requests an OIDC ide
    ```
 
 3. Merge after required checks and reviews pass.
-4. With explicit release-publishing approval, create a **draft** GitHub Release targeting the merged `main` commit, with a tag exactly matching the version, e.g. **`v1.9.0`**. Copy the matching `docs/releases/<version>.md` into the release body, then review the notes before publishing the stable release, which triggers npm publication. Drafts and prereleases do not publish to npm. Creating the preparation PR does not authorize creating a tag, publishing a release or moving npm's `latest` tag.
+4. With explicit release-publishing approval and the npm publisher configured, create a **draft** GitHub Release targeting the merged `main` commit, with a new tag matching `v` plus the package version. Copy the matching `docs/releases/<version>.md` into the release body, then review the notes before publishing the stable release, which triggers npm publication. Drafts and prereleases do not publish to npm. Creating the preparation PR does not authorize creating a tag, publishing a release or moving npm's `latest` tag.
 
 Publishing the release authorizes npm publication. Protect release tags and restrict release publishing according to the repository's maintainer policy.
 
@@ -38,19 +48,19 @@ Version-specific notes live in `docs/releases/` on GitHub. Their installation ex
 
 It packs the built app using a file allowlist, installs that actual tarball with production dependencies in an empty directory, and checks the launcher, key generation, HTML, sprites, ingest and appearance persistence after a process restart. All smoke data and credentials are synthetic; no real OpenClaw task is sent.
 
-It then publishes **the same tested tarball** to the public npm registry with provenance and the `latest` dist-tag. Publication skips lifecycle scripts because that tarball is already built and tested. Normal local `npm pack` builds through `prepack`; installation does not build or start the office.
+The verification job uploads **the same tested tarball** and records its SHA-256 checksum. A separate job downloads that exact workflow artifact, checks the checksum, and publishes to the public npm registry with provenance and the `latest` dist-tag. Only the publish job can request the short-lived publishing identity; it does not check out repository code, install project dependencies, or run lifecycle scripts. Normal local `npm pack` builds through `prepack`; installation does not build or start the office.
 
 ## Confirm publication
 
-Check Actions, then verify the registry separately, substituting the released version:
+Pull request checks and the package smoke test do not verify npm's publisher binding. After publishing an approved GitHub Release, check that the publish job succeeded for the intended tag. Open the [npm provenance details](https://docs.npmjs.com/viewing-package-provenance/) for that exact version and confirm that **Build Summary** links to the expected Actions run and **Source Commit** matches the tagged commit.
+
+Verify the registry and a public install separately. Replace the example version with the one just published:
 
 ```sh
-npm view openclaw-pixel-agents@1.9.0 version dist.integrity dist.tarball
-npm exec --yes --package=openclaw-pixel-agents@1.9.0 -- openclaw-pixel-agents --version
+npm view openclaw-pixel-agents@1.8.0 version dist.integrity dist.tarball
+npm exec --yes --package=openclaw-pixel-agents@1.8.0 -- openclaw-pixel-agents --version
 ```
 
 Metadata and tarball availability can propagate separately. Allow a short bounded retry after an accepted upload; never republish an accepted immutable version. A successful upload alone does not prove that the public package installs. If a run fails during publication, check whether npm accepted the version before retrying. Corrected artifacts need a new version.
 
-## Optional tokenless publishing
-
-After establishing the package, [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) can authorize GitHub owner `SweetSophia`, repository `openclaw-pixel-agents`, workflow filename `publish.yml`, with direct `npm publish` permission. This requires npm 11.5.1+. Migrate the workflow's token-required check and authentication configuration before removing the secret, then verify OIDC publication. The checked-in workflow currently expects `NPM_TOKEN`.
+GitHub [reruns use the original release commit](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). A release tagged before this migration still runs the old token-based workflow. Leave that tag in place and prepare a new approved release from `main` to use Trusted Publishing.
