@@ -6,7 +6,7 @@ Use one authoritative OpenClaw source and one scheduled collector service per of
 
 ## Ordered ingest
 
-Use a collector and server build that both support ticket ordering. The version number alone may not identify an unreleased source build. The guided configuration still defaults to legacy. Set `INGEST_ORDERING=ticket-v1` on the office and `PIXEL_INGEST_ORDERING=ticket-v1` on the collector. Leaving either unset selects legacy on that side; a mismatch fails rather than automatically falling back.
+Use a collector and server from **1.9.0 or newer**, or matching source builds that support ticket ordering. The guided configuration still defaults to legacy. Set `INGEST_ORDERING=ticket-v1` on the office and `PIXEL_INGEST_ORDERING=ticket-v1` on the collector. Leaving either unset selects legacy on that side; a mismatch fails rather than automatically falling back.
 
 1. Stage the new binaries with legacy mode unchanged. Pause the collector timer and let active/manual runs finish. If upgrading an existing systemd unit, give it the new `TimeoutStartSec=30s` budget and reload systemd, preserving its local account and paths.
 2. Restart the office with `INGEST_ORDERING=ticket-v1`, then start the collector with `PIXEL_INGEST_ORDERING=ticket-v1` and resume the timer.

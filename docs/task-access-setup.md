@@ -79,7 +79,7 @@ For sending, steering, stopping or changing a conversation's model, set `CONTROL
 
 Approval review has a separate opt-in and scope; neither read nor write authority enables it. Follow [private approval handling](#private-approval-handling) before granting it.
 
-Native image follow-ups are an [unreleased source feature](image-attachments.md),
+Native [image follow-ups](image-attachments.md) require 1.9.0 or newer and are
 disabled by default. They require `CONTROL_ATTACHMENTS_ENABLED=true`, the existing
 send opt-in and the same ordinary read/write device, followed by an office restart.
 No separate image identity or administrator grant is needed. Read the image guide's
@@ -193,7 +193,7 @@ Requests stay relative to the agent's workspace. The Gateway owns filesystem con
 
 ## Private agent document editing
 
-The unreleased source **Agent documents** section is separate from read-only Workspace browsing. It edits only existing root `AGENTS.md`, `SOUL.md`, `USER.md` and `MEMORY.md`, at most 32 KiB of round-trippable UTF-8, through explicit Save. Uploads, creation, general paths and force overwrite are not supported.
+Since 1.9.0, the private **Agent documents** section is separate from read-only Workspace browsing. It edits only existing root `AGENTS.md`, `SOUL.md`, `USER.md` and `MEMORY.md`, at most 32 KiB of round-trippable UTF-8, through explicit Save. Uploads, creation, general paths and force overwrite are not supported.
 
 It is default-off (`CONTROL_DOCUMENTS_EDIT_ENABLED=false`) and needs a separate independently approved read/admin device, never an elevated ordinary task grant or reused scheduling grant. Bootstrap only through `OPENCLAW_DOCUMENTS_GATEWAY_TOKEN` / `OPENCLAW_DOCUMENTS_GATEWAY_PASSWORD`; preserve `DATA_DIR/control-documents/`. The local get/set allowlist does not cryptographically narrow native admin authority. Stable Gateway 2026.11.2+ and negotiated precondition methods are required. Follow [document setup, revocation, draft lifetime and no-replay recovery](agent-documents.md) before opting in. Source qualification does not activate an office or authorize live writes.
 
