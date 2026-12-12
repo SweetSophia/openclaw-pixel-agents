@@ -12,20 +12,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Verify and publish release
+  verify-package:
+    name: Verify and pack release
     if: github.repository == 'SweetSophia/openclaw-pixel-agents' && !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    permissions:
-      contents: read
-      id-token: write # npm provenance; also supports a future trusted-publisher setup.
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.tarball.outputs.sha256 }}
     steps:
-      - name: Check out release tag
+      - name: Check out release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify release version and main ancestry
         env:
@@ -61,12 +62,62 @@ jobs:
       - name: Pack and test a clean production install
         run: npm run test:package -- --pack-destination "$RUNNER_TEMP/npm-release"
 
-      - name: Publish the tested tarball
+      - name: Record the tested tarball checksum
+        id: tarball
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::Add the NPM_TOKEN Actions secret before publishing a release."
+          filename="openclaw-pixel-agents-${RELEASE_TAG#v}.tgz"
+          checksum="$(sha256sum -- "$RUNNER_TEMP/npm-release/$filename")"
+          printf 'filename=%s\nsha256=%s\n' "$filename" "${checksum%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the tested tarball
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/npm-release/${{ steps.tarball.outputs.filename }}
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish with npm Trusted Publishing
+    needs: verify-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Repository code and dependency scripts run only in the verification job.
+    permissions:
+      id-token: write
+    steps:
+      - name: Check tested artifact handoff
+        env:
+          ARTIFACT_ID: ${{ needs.verify-package.outputs.artifact-id }}
+          TARBALL_SHA256: ${{ needs.verify-package.outputs.sha256 }}
+        run: |
+          if ! [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$TARBALL_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Verification did not produce an artifact ID and SHA-256 checksum."
             exit 1
           fi
-          npm publish "$RUNNER_TEMP/npm-release/"*.tgz --ignore-scripts --access public --provenance --tag latest
+
+      - name: Set up Node.js with an OIDC-capable npm
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.24.0 # Bundles npm 11.21.3 (Trusted Publishing requires 11.5.1+).
+          package-manager-cache: false
+
+      - name: Download the tested tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify-package.outputs.artifact-id }}
+          path: ${{ runner.temp }}/npm-release
+          digest-mismatch: error
+
+      - name: Publish the tested tarball
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          TARBALL_SHA256: ${{ needs.verify-package.outputs.sha256 }}
+        run: |
+          tarball="$RUNNER_TEMP/npm-release/openclaw-pixel-agents-${RELEASE_TAG#v}.tgz"
+          printf '%s  %s\n' "$TARBALL_SHA256" "$tarball" | sha256sum --check --strict -
+          npm publish "$tarball" --ignore-scripts --access public --provenance --tag latest --registry=https://registry.npmjs.org

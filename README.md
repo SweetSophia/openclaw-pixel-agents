@@ -241,7 +241,7 @@ The example uses **http://localhost:3001**. The server does not load `.env` auto
 | `npm run --silent control:key` | Generate a fresh task-access key |
 | `npm run test:package` | After building, pack/install/start the app in a disposable directory |
 
-[CONTRIBUTING.md](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/CONTRIBUTING.md) covers local checks, browser testing and custom assets. [Release instructions](docs/releases.md) explain the `NPM_TOKEN` secret and GitHub Release workflow. Pull requests test the package without publishing; only publishing a stable GitHub Release triggers npm publication.
+[CONTRIBUTING.md](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/CONTRIBUTING.md) covers local checks, browser testing and custom assets. [Release instructions](docs/releases.md) explain npm Trusted Publishing and the GitHub Release workflow. Pull requests test the package without publishing; only publishing a stable GitHub Release triggers npm publication.
 
 ## License and assets
 
