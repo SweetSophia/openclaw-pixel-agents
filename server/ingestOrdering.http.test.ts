@@ -170,6 +170,21 @@ describe("server-ordered ingest", () => {
     await http.post(snapshotPath).set("Authorization", auth).type("json").send("{").expect(429);
   });
 
+  it.each([snapshotPath, ticketPath])("keeps the normal Origin requirement for non-POST writes at %s", async (path) => {
+    const { http } = await office();
+    await http.put(path).expect(403);
+    await http.patch(path).expect(403);
+    await http.delete(path).expect(403);
+  });
+
+  it("uses the same collector admission for Express path aliases", async () => {
+    const { http } = await office({ budget: "2" });
+    const { body: { ticket } } = await http.post(ticketPath.toUpperCase()).set("Authorization", auth).expect(201);
+    await http.post(`${snapshotPath}/`).set("Authorization", auth)
+      .send({ ticket, sessions: [] }).expect(200).expect(({ body }) => expect(body.outcome).toBe("applied"));
+    await http.post(ticketPath).set("Authorization", auth).expect(429);
+  });
+
   it("keeps a rolling shared budget without counting rejected requests again", async () => {
     const { http, issue, submit } = await office({ budget: "2" });
     const start = 1_800_000_000_000;

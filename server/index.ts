@@ -293,7 +293,10 @@ app.post([INGEST_SNAPSHOT_PATH, INGEST_TICKET_PATH], requireConfiguredIngest, ra
     const retryAfterSeconds = resetTime ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000)) : 1;
     sendRateLimitResponse(res, { allowed: false, limit, remaining: 0, retryAfterSeconds });
   },
-}));
+}), (_req, res, next) => {
+  res.locals.ingestPostAdmitted = true;
+  next();
+});
 // codeql[js/missing-rate-limiting]
 app.use("/api", apiMutationGuard);
 const ordinaryJson = express.json({ limit: "100kb" });
@@ -1440,8 +1443,8 @@ const MUTATING_API_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function apiMutationGuard(req: express.Request, res: express.Response, next: express.NextFunction): void {
   if (!MUTATING_API_METHODS.has(req.method)) return next();
-  // Ingest has its own pre-auth middleware and authenticated per-token budget.
-  if (req.path === INGEST_SNAPSHOT_PATH.slice("/api".length) || req.path === INGEST_TICKET_PATH.slice("/api".length)) return next();
+  // Only POSTs admitted by the collector limiter above use the ingest-specific boundary.
+  if (res.locals.ingestPostAdmitted === true) return next();
   if (!isOriginAllowed(req.headers.origin, corsConfig)) {
     res.status(403).json({ error: "Forbidden origin" });
     return;
