@@ -1,8 +1,46 @@
 # Collector
 
-The collector reads live OpenClaw sessions on the OpenClaw host and sends them to a pixel-agents server running in `ingest` mode. CLI collection and HTTP delivery are each limited to 10 seconds. systemd begins terminating an unexpected overrun after 25 seconds and force-stops the complete control group within 5 more seconds.
+The collector reads live OpenClaw sessions on the OpenClaw host and sends them to a pixel-agents server running in `ingest` mode. CLI collection and HTTP delivery are each limited to 10 seconds. The supplied systemd unit begins terminating an unexpected overrun after 30 seconds and force-stops the complete control group within 5 more seconds.
 
-Use one scheduled collector service per office/token and avoid overlapping manual runs or multiple producers. The current ingest API applies snapshots in arrival order, not source-time order; delayed concurrent pushes can replace newer state. This behavior predates the configuration wizard and is tracked in [#342](https://github.com/SweetSophia/openclaw-pixel-agents/issues/342). The supplied timer targets one service, but independent manual processes need their own serialization.
+Use one authoritative OpenClaw source and one scheduled collector service per office/token. The default legacy mode applies snapshots in arrival order; avoid overlapping manual runs or multiple producers in that mode. Builds with [ordered ingest](#ordered-ingest) can protect against delayed overlapping attempts from the same authoritative source.
+
+## Ordered ingest
+
+Use a collector and server build that both support ticket ordering. The version number alone may not identify an unreleased source build. The guided configuration still defaults to legacy. Set `INGEST_ORDERING=ticket-v1` on the office and `PIXEL_INGEST_ORDERING=ticket-v1` on the collector. Leaving either unset selects legacy on that side; a mismatch fails rather than automatically falling back.
+
+1. Stage the new binaries with legacy mode unchanged. Pause the collector timer and let active/manual runs finish. If upgrading an existing systemd unit, give it the new `TimeoutStartSec=30s` budget and reload systemd, preserving its local account and paths.
+2. Restart the office with `INGEST_ORDERING=ticket-v1`, then start the collector with `PIXEL_INGEST_ORDERING=ticket-v1` and resume the timer.
+3. Verify an applied push in the collector logs and a fresh `lastIngestAt` in the office status. Skipped stale or duplicate deliveries do not refresh this value.
+
+The collector requests a ticket before reading sessions. It lasts 60 seconds in the issuing office process. Once a newer issued attempt applies, an older delivery cannot replace it. A server restart invalidates outstanding tickets; the next scheduled run takes a new ticket and rereads OpenClaw. Do not pair an old payload with a new ticket after a timeout. Dry-run never checks office compatibility or obtains a ticket.
+
+Keep one logical source per credential; ordering does not merge rosters, bind a credential to a physical host, or coordinate multiple office processes. At the supplied 15-second cadence the nominal load is eight authenticated requests/minute, versus four in legacy mode. Ticket issuance has a four-second deadline; CLI collection and snapshot delivery keep their ten-second deadlines. Ordered replies are capped at 4 KiB, and ordered collection does not forward raw CLI stderr. Both authenticated requests share the `RATE_LIMIT_MAX` budget (default ten per minute); check custom caps and account for extra/manual attempts. A cap of one cannot complete an ordered cycle because both requests must fit within the ticket's 60-second lifetime.
+
+To roll back, pause and drain the collector again, return both ends to legacy mode on the new binaries, then resume. Legacy mode restores arrival-order behavior. Avoid reverting to a pre-ticket server binary until delayed ordered requests and intermediary retries have been drained; older binaries ignore the ticket field.
+
+### Troubleshoot ordered ingest
+
+The collector log prefixes failures with `Pixel agents collector failed:`. For HTTP failures, match the request phase and status, plus the code if shown.
+
+| Collector diagnostic | What to check |
+|---|---|
+| `Ingest ticket request failed (403)` or `Ingest ticket request failed (404)` | Check the office build, destination URL and proxy prefix. A production office older than ticket support can return 403 because it treats the ticket request as an ordinary API write without a browser Origin. A missing or misrouted ticket endpoint can return 404. |
+| `Ingest ticket request failed (401)` or `Ingest snapshot request failed (401)` | Check that the collector token matches the configured office token. Do not copy token values into logs or bug reports. |
+| `Ingest ticket request failed (501)` or `Ingest snapshot request failed (501)` | The office has no ingest token configured. Verify `INGEST_API_TOKEN` on the office. |
+| `Ingest ticket request failed (409): ordering-disabled` or `Ingest snapshot request failed (409): ordering-disabled` | Verify that both builds support ordered ingest and both sides are set to `ticket-v1`. |
+| `Ingest ticket request failed (409)` or `Ingest snapshot request failed (409)` without a code | Check `/api/status` to see whether CLI polling still owns the roster. |
+| `Ingest failed (400): {"code":"malformed-ticket",` (prefix) | A legacy collector sent an unticketed request to an ordered office. Verify the collector build and set `PIXEL_INGEST_ORDERING=ticket-v1` before resuming the schedule. |
+| `Ingest snapshot request failed (400)` without a code | Check the snapshot against the [office roster and ingestion rules](../docs/configuration.md#custom-agent-rosters). An unknown agent ID or invalid session field rejects the entire snapshot. |
+| `Ingest snapshot request failed (413)` | The office rejects the whole snapshot if it contains more than 50 sessions or its JSON body exceeds 100 KiB. Reduce `ACTIVE_MINUTES` and start a fresh collection. If the batch fits both limits, check the proxy's request-size limit. |
+| `Ingest snapshot request failed (409): invalid-ticket` or `Ingest snapshot request failed (409): ticket-payload-conflict` | Discard the batch. The ticket is invalid or was consumed by a different snapshot. The next run starts a new collection. |
+| `Ingest ticket request failed (429)` or `Ingest snapshot request failed (429)` | Check the token first, especially after a 401. Requests with missing or invalid tokens share `PRE_AUTH_RATE_LIMIT_MAX` across both routes (default five per minute per IP). Authenticated requests share `RATE_LIMIT_MAX` (default ten per minute per token). With a valid token, check for overlapping runs. Let the relevant window clear before starting a fresh collection. |
+| `Ingest ticket request failed (503): ticket-capacity` | With a high custom request limit, all 64 ticket records can be in use. Let them expire and check for overlapping runs. At the default limit, expect a 429 first. |
+| `Ingest ticket request timed out` or `Ingest snapshot request timed out` | Check connectivity and office/proxy logs for the failed phase. After a submission timeout, do not resend the previous batch with a new ticket. |
+| `Ingest ticket request failed (ECONNREFUSED)` or `Ingest snapshot request failed (ECONNREFUSED)` | Check the destination port and whether the office or proxy is listening. Other known transport codes can identify DNS or TLS errors. |
+| `Invalid ingest ticket response` or `Invalid ordered ingest response` | The office returned a success status but its JSON did not match the ticket or snapshot reply format. Check that both builds support the same protocol and that the proxy routes to the intended office without rewriting the reply. Do not resend an old snapshot with a new ticket. |
+| `OpenClaw session collection failed (invalid-output)` or `OpenClaw session collection failed (missing-sessions)` | Check that the configured OpenClaw executable returns valid JSON with a `sessions` array. The collector does not submit a snapshot on either error. |
+
+Ordered diagnostics use fixed output labels, known protocol or transport codes, bounded numeric exit statuses, and known termination signals. Raw peer errors, invalid CLI output, and CLI stderr remain private, including during an ordered dry run.
 
 ## Requirements
 
@@ -78,4 +116,4 @@ systemctl status openclaw-pixel-collector.timer
 sudo journalctl -u openclaw-pixel-collector.service -n 20
 ```
 
-A hung CLI is killed after 10 seconds and a stalled HTTP request aborts after 10 seconds. If either mechanism fails unexpectedly, systemd begins termination after 25 seconds, gives the full service control group 5 seconds to stop, and then sends SIGKILL. The next timer activation can then proceed instead of remaining blocked indefinitely.
+A hung CLI is killed after 10 seconds; delivery aborts after 10 seconds and ticket acquisition after four. The 30-second systemd startup limit leaves six seconds of headroom above the three ordered phases, then gives the full service control group five seconds to stop before sending SIGKILL. The next timer activation can then proceed instead of remaining blocked indefinitely.

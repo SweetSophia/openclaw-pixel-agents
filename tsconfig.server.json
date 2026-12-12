@@ -11,6 +11,6 @@
     "allowJs": true,
     "outDir": "./dist/server"
   },
-  "include": ["server", "shared/agentRoster.cjs"],
+  "include": ["server", "shared/agentRoster.cjs", "shared/ingestOrdering.cjs"],
   "exclude": ["**/*.test.ts", "**/*.spec.ts"]
 }

@@ -9,6 +9,7 @@
 import { execFile } from "node:child_process";
 import { isIP } from "node:net";
 import express, { type Response } from "express";
+import { ipKeyGenerator, rateLimit, type RateLimitInfo } from "express-rate-limit";
 import helmet from "helmet";
 import { createServer } from "http";
 import { Server as SocketIOServer } from "socket.io";
@@ -21,6 +22,7 @@ import { applyAgentSnapshot } from "./agentSnapshots";
 import { serializeAgentPreferences, updateAgentPreferences, type PreferenceSaveResult } from "./agentPreferences";
 import { createAgentRegistry, loadAgentRoster } from "./agentRoster";
 import { parseAgentId } from "../shared/agentRoster.cjs";
+import { INGEST_TICKET_PATH, isIngestTicket, parseIngestOrdering } from "../shared/ingestOrdering.cjs";
 import { correlationMiddleware, httpRequestLogMiddleware } from "./correlation";
 import { createCorsConfig, isOriginAllowed } from "./cors";
 import {
@@ -43,6 +45,7 @@ import {
   resolveTranscriptPath,
   type CliSession,
 } from "./ingestSessions";
+import { createIngestOrdering } from "./ingestOrdering";
 import { isValidLayoutId } from "./layouts";
 import { logger } from "./logger";
 import { atomicWriteFileSync } from "./persistence";
@@ -250,10 +253,50 @@ app.use("/api/control", (_req, res, next) => { res.setHeader("Cache-Control", "n
 // bounded-but-still-expensive body buffering/parsing. Ingest has its own
 // pre-auth budget; all other writes retain the existing Origin boundary and
 // then enter their per-IP write budget.
-// CodeQL models only supported third-party limiter packages; the HTTP tests in
-// rateLimit.test.ts pin both custom guards' thresholds and pre-parser order.
-// codeql[js/missing-rate-limiting]
-app.use("/api/ingest/agents", ingestPreAuthRateLimiter);
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const INGEST_SNAPSHOT_PATH = "/api/ingest/agents";
+// Match only the two ingest POST routes, not other paths under the same prefix.
+app.post([INGEST_SNAPSHOT_PATH, INGEST_TICKET_PATH], requireConfiguredIngest, rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  keyGenerator: (req, res) => {
+    const authenticated = authenticateIngest(req, res);
+    res.locals.ingestRateLimit = authenticated ? RATE_LIMIT_MAX : PRE_AUTH_RATE_LIMIT_MAX;
+    return authenticated
+      ? ingestPostAuthRateKey(req)
+      : `preauth:${ipKeyGenerator(req.ip || "unknown", false)}`;
+  },
+  limit: (_req, res) => res.locals.ingestRateLimit,
+  // Keep the existing in-process sliding windows. The middleware enforces
+  // their admission result before either request body is parsed.
+  store: {
+    localKeys: true,
+    increment(key) {
+      const authenticated = key.startsWith("ingest:");
+      const limit = authenticated ? RATE_LIMIT_MAX : PRE_AUTH_RATE_LIMIT_MAX;
+      const now = Date.now();
+      const decision = takeRateLimit(authenticated ? ingestRateBuckets : ingestPreAuthBuckets, key, limit, now);
+      return decision.allowed
+        ? { totalHits: limit - decision.remaining, resetTime: undefined }
+        : { totalHits: limit + 1, resetTime: new Date(now + decision.retryAfterSeconds * 1000) };
+    },
+    decrement() { /* Admitted attempts aren't refunded based on the response. */ },
+    resetKey(key) {
+      ingestRateBuckets.delete(key);
+      ingestPreAuthBuckets.delete(key);
+    },
+  },
+  legacyHeaders: false,
+  standardHeaders: false,
+  handler: (req, res) => {
+    // express-rate-limit sets the default request property before calling this handler.
+    const { limit, resetTime } = (req as express.Request & { rateLimit: RateLimitInfo }).rateLimit;
+    const retryAfterSeconds = resetTime ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000)) : 1;
+    sendRateLimitResponse(res, { allowed: false, limit, remaining: 0, retryAfterSeconds });
+  },
+}), (_req, res, next) => {
+  res.locals.ingestPostAdmitted = true;
+  next();
+});
 // codeql[js/missing-rate-limiting]
 app.use("/api", apiMutationGuard);
 const ordinaryJson = express.json({ limit: "100kb" });
@@ -281,6 +324,9 @@ const OPENCLAW_BIN = process.env.OPENCLAW_BIN || "openclaw";
 const DATA_DIR = process.env.DATA_DIR || join(__dirname, "data");
 const PERSIST_PATH = join(DATA_DIR, "agent-prefs.json");
 const INGEST_TOKEN = process.env.INGEST_API_TOKEN || "";
+const ingestOrdering = parseIngestOrdering(process.env.INGEST_ORDERING) === "ticket-v1"
+  ? createIngestOrdering()
+  : null;
 /** Base directory for OpenClaw agent session transcripts */
 const AGENTS_DIR = process.env.OPENCLAW_AGENTS_DIR || join(process.env.HOME || "/root", ".openclaw", "agents");
 
@@ -1174,7 +1220,6 @@ function parseRateLimitMax(name: string, fallback: number): number {
   return value;
 }
 
-const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = parseRateLimitMax("RATE_LIMIT_MAX", 10);
 const PRE_AUTH_RATE_LIMIT_MAX = parseRateLimitMax("PRE_AUTH_RATE_LIMIT_MAX", 5);
 // A cold office loads roughly 80 static assets; allow several browsers sharing one IP.
@@ -1196,8 +1241,8 @@ function takeRateLimit(
   buckets: Map<string, number[]>,
   key: string,
   limit: number,
+  now = Date.now(),
 ): RateLimitDecision {
-  const now = Date.now();
   const windowStart = now - RATE_LIMIT_WINDOW_MS;
   const recent = (buckets.get(key) || []).filter(timestamp => timestamp > windowStart);
 
@@ -1280,16 +1325,6 @@ const ingestPruneTimer = setInterval(() => {
 }, RATE_LIMIT_WINDOW_MS);
 ingestPruneTimer.unref?.();
 
-/**
- * Check the pre-auth rate limit for a request and return the remaining budget
- * or the backoff duration for a 429 response.
- * Keyed on req.ip — trusts X-Forwarded-For only behind an explicit proxy.
- */
-function checkPreAuthRateLimit(req: express.Request): RateLimitDecision {
-  const ip = req.ip || "unknown";
-  return takeRateLimit(ingestPreAuthBuckets, `preauth:${ip}`, PRE_AUTH_RATE_LIMIT_MAX);
-}
-
 function ingestPostAuthRateKey(req: express.Request): string {
   const rawKey = req.headers.authorization || req.ip || "unknown";
   let hash = 0;
@@ -1299,47 +1334,20 @@ function ingestPostAuthRateKey(req: express.Request): string {
   return `ingest:${hash}`;
 }
 
-function checkPostAuthRateLimit(req: express.Request): RateLimitDecision {
-  return takeRateLimit(ingestRateBuckets, ingestPostAuthRateKey(req), RATE_LIMIT_MAX);
-}
-
-function ingestPreAuthRateLimiter(
-  req: express.Request,
+function requireConfiguredIngest(
+  _req: express.Request,
   res: express.Response,
   next: express.NextFunction,
 ): void {
-  if (req.method !== "POST") { next(); return; }
   // Preserve the existing 501 contract while rejecting before JSON parsing.
   if (!INGEST_TOKEN) {
     res.status(501).json({ error: "Ingest not configured (no INGEST_API_TOKEN)" });
     return;
   }
-  // Classify the bearer header before body parsing so valid collectors bypass
-  // the failed-attempt bucket while invalid or missing credentials remain
-  // bounded. Valid tokens still spend the post-auth budget here so malformed
-  // JSON cannot skip throttling. authenticateIngest hashes both configured
-  // and provided values to fixed-length digests before the timing-safe comparison.
-  if (authenticateIngest(req, res)) {
-    const postAuth = checkPostAuthRateLimit(req);
-    if (!postAuth.allowed) {
-      sendRateLimitResponse(res, postAuth);
-      return;
-    }
-    next();
-    return;
-  }
-  const decision = checkPreAuthRateLimit(req);
-  if (!decision.allowed) {
-    sendRateLimitResponse(res, decision);
-    return;
-  }
   next();
 }
 
-// ingestPreAuthRateLimiter is mounted before JSON parsing and this handler;
-// CodeQL cannot infer the repository's custom sliding-window middleware.
-// codeql[js/missing-rate-limiting]
-app.post("/api/ingest/agents", (req, res) => {
+function requireActiveIngest(req: express.Request, res: Response, next: express.NextFunction): void {
   if (!authenticateIngest(req, res)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
@@ -1350,7 +1358,33 @@ app.post("/api/ingest/agents", (req, res) => {
     res.status(409).json({ error: "Ingest unavailable while CLI polling is active" });
     return;
   }
+  next();
+}
 
+// Both routes share the ingest limiter before JSON parsing.
+app.post(INGEST_TICKET_PATH, requireActiveIngest, (_req, res) => {
+  if (!ingestOrdering) {
+    res.status(409).json({ code: "ordering-disabled", error: "Ordered ingest is disabled" });
+    return;
+  }
+  const ticket = ingestOrdering.issue();
+  if (ticket === null) {
+    res.status(503).json({ code: "ticket-capacity", error: "Ingest ticket capacity reached" });
+    return;
+  }
+  res.set("Cache-Control", "no-store").status(201).json({ ticket });
+});
+
+app.post(INGEST_SNAPSHOT_PATH, requireActiveIngest, (req, res) => {
+  const ticket: unknown = req.body?.ticket;
+  if (!ingestOrdering && Object.prototype.hasOwnProperty.call(req.body ?? {}, "ticket")) {
+    res.status(409).json({ code: "ordering-disabled", error: "Ordered ingest is disabled" });
+    return;
+  }
+  if (ingestOrdering && !isIngestTicket(ticket)) {
+    res.status(400).json({ code: "malformed-ticket", error: "Missing or invalid ingest ticket" });
+    return;
+  }
   const sessions = req.body?.sessions;
   if (!Array.isArray(sessions)) {
     res.status(400).json({ error: "Missing or invalid 'sessions' array" });
@@ -1376,14 +1410,29 @@ app.post("/api/ingest/agents", (req, res) => {
     return;
   }
 
-  // Map and broadcast
-  const agentMap = mapToAgentStates(parsedSessionsResult.sessions);
-  const { snapshot } = applyAgentSnapshot(agentStates, agentMap);
+  const parsed = parsedSessionsResult.sessions;
+  const apply = () => applyAgentSnapshot(agentStates, mapToAgentStates(parsed)).snapshot;
+  const result = ingestOrdering && isIngestTicket(ticket)
+    ? ingestOrdering.submit(ticket, parsed, apply)
+    : null;
+  if (result && result.outcome !== "applied") {
+    const context = { subsystem: "ingest", outcome: result.outcome };
+    if (result.outcome === "stale" || result.outcome === "duplicate") {
+      logger.info(context, "ingest snapshot skipped");
+      res.json({ ok: true, outcome: result.outcome });
+    } else {
+      logger.warn(context, "ingest snapshot rejected");
+      const error = result.outcome === "invalid-ticket" ? "Ingest ticket is no longer valid" : "Ingest ticket was used with different sessions";
+      res.status(409).json({ code: result.outcome, error });
+    }
+    return;
+  }
+  const snapshot = result ? result.value : apply();
 
   lastIngestAt = Date.now();
   logger.info({ sessionCount: sessions.length, agentCount: snapshot.length, subsystem: "ingest" }, "ingest applied");
   io.emit("agents:update", snapshot);
-  res.json({ ok: true, agents: snapshot.length, received: sessions.length });
+  res.json({ ok: true, agents: snapshot.length, received: sessions.length, ...(result && { outcome: result.outcome }) });
 });
 
 let lastIngestAt = 0;
@@ -1394,8 +1443,8 @@ const MUTATING_API_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function apiMutationGuard(req: express.Request, res: express.Response, next: express.NextFunction): void {
   if (!MUTATING_API_METHODS.has(req.method)) return next();
-  // Ingest has its own pre-auth middleware and authenticated per-token budget.
-  if (req.path === "/ingest/agents") return next();
+  // Only POSTs admitted by the collector limiter above use the ingest-specific boundary.
+  if (res.locals.ingestPostAdmitted === true) return next();
   if (!isOriginAllowed(req.headers.origin, corsConfig)) {
     res.status(403).json({ error: "Forbidden origin" });
     return;
