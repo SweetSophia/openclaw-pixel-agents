@@ -22,7 +22,7 @@ Save the publisher before publishing the next GitHub Release. Compare the saved 
 
 ## Prepare a version
 
-1. Update `package.json` and the root entry in `package-lock.json` together in a pull request. `npm version <version> --no-git-tag-version` can do this. Add `docs/releases/<version>.md` to the same pull request with that version's release notes. Update README installation examples and version-specific availability notices for the version being published. Examples: [1.8.0](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/docs/releases/1.8.0.md) covers live controls, guided configuration, rosters and scheduling; [1.9.0](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/docs/releases/1.9.0.md) covers ordered collector snapshots, private document editing and native image follow-ups. Preparation is not publication.
+1. Update `package.json` and the root entry in `package-lock.json` together in a pull request. `npm version <version> --no-git-tag-version` can do this. Add `docs/releases/<version>.md` to the same pull request with that version's release notes. Update README installation examples and version-specific availability notices for the version being published. Examples: [1.8.0](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/docs/releases/1.8.0.md) covers live controls, guided configuration, rosters and scheduling; [1.9.1](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/docs/releases/1.9.1.md) covers the npm upgrade from 1.8.0 and explains why 1.9.0 was GitHub-only. Preparation is not publication.
 2. Run the checks:
 
    ```sh

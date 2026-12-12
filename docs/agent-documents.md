@@ -2,7 +2,7 @@
 
 The **Agent documents** section in an agent's private **Workspace** tab edits only existing root `AGENTS.md`, `SOUL.md`, `USER.md` and `MEMORY.md` files. Names are exact and case-sensitive. This is a bounded text editor, not general workspace editing: no creation, deletion, rename, uploads, attachments, arbitrary paths, force overwrite, `IDENTITY.md` or `BOOTSTRAP.md` editing.
 
-Requires **1.9.0 or newer** (or a source build containing the feature). Installing it does not activate document editing or grant live permissions. Uploads and general workspace editing are not supported.
+Requires **npm package 1.9.1+** or **source build 1.9.0+**. Installing it does not activate document editing or grant live permissions. Uploads and general workspace editing are not supported.
 
 ## Enable only with separate administrator approval
 
