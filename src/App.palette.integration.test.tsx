@@ -35,7 +35,8 @@ describe('App background caching', () => {
     vi.stubGlobal('__ASSET_BUILD_ID__', revision);
     const view = render(<App />);
     const background = window.getComputedStyle(view.container.querySelector('.app')!).backgroundImage;
-    expect(background).toBe(`url("/assets/background.png?v=${revision}")`);
+    const expected = new URL(`/assets/background.png?v=${revision}`, document.baseURI);
+    expect(background).toBe(`url("${expected.href}")`);
   });
 });
 
