@@ -57,7 +57,7 @@ it('can_open_schedules_for_agent_without_sessions', async () => {
 it('creates_disabled_then_enables_only_after_second_confirmation', async () => {
   await open(); fill(); fireEvent.click(screen.getByRole('button', { name: 'Review disabled creation' }));
   const review = await screen.findByRole('region', { name: 'Review schedule change' });
-  expect(review).toHaveFocus();
+  await waitFor(() => expect(review).toHaveFocus());
   expect(within(review).getByText(/Agent: cylena/)).toBeInTheDocument();
   expect(within(review).getByText('Current state: Not created')).toBeInTheDocument();
   expect(within(review).getByText('Resulting state: Paused (disabled)')).toBeInTheDocument();
@@ -168,7 +168,7 @@ it.each([false, true])('Enable/Pause reviews the frozen full preflight definitio
   const trigger = screen.getByRole('button', { name: `${enabled ? 'Pause' : 'Enable'} Synthetic check` });
   fireEvent.click(trigger);
   const review = await screen.findByRole('region', { name: 'Review schedule change' });
-  expect(review).toHaveFocus();
+  await waitFor(() => expect(review).toHaveFocus());
   expect(within(review).getByText('Exact revision-bound prompt')).toBeInTheDocument();
   expect(within(review).getByText(/Name: Synthetic check/)).toBeInTheDocument();
   expect(within(review).getByText(/0 9 \* \* \* · Europe\/Berlin/)).toBeInTheDocument();
