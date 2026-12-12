@@ -18,7 +18,7 @@ On the npm package page, open **Settings → Trusted publishing**, select **GitH
 | Environment name | Leave blank |
 | Allowed actions | Enable direct `npm publish`; stage-only is not enough for this workflow |
 
-Save the publisher before publishing the next GitHub Release. If you cannot access package settings, an npm maintainer must do this step. After the first successful Trusted Publishing release is visible on npm, remove the old `NPM_TOKEN` Actions secret if nothing else uses it and revoke the obsolete automation token.
+Save the publisher before publishing the next GitHub Release. Compare the saved fields with the table: [npm does not verify the connection at save time](https://docs.npmjs.com/trusted-publishers/#troubleshooting). If you cannot access package settings, an npm maintainer must do this step. After confirming the first Trusted Publishing publication below, remove the old `NPM_TOKEN` Actions secret if nothing else uses it and revoke the obsolete automation token.
 
 ## Prepare a version
 
@@ -52,7 +52,9 @@ The verification job uploads **the same tested tarball** and records its SHA-256
 
 ## Confirm publication
 
-Check Actions, then verify the registry separately. Replace the example version with the one just published:
+Pull request checks and the package smoke test do not verify npm's publisher binding. After publishing an approved GitHub Release, check that the publish job succeeded for the intended tag. Open the [npm provenance details](https://docs.npmjs.com/viewing-package-provenance/) for that exact version and confirm that **Build Summary** links to the expected Actions run and **Source Commit** matches the tagged commit.
+
+Verify the registry and a public install separately. Replace the example version with the one just published:
 
 ```sh
 npm view openclaw-pixel-agents@1.8.0 version dist.integrity dist.tarball
