@@ -36,7 +36,7 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.22.2
           registry-url: https://registry.npmjs.org
@@ -100,7 +100,7 @@ jobs:
           fi
 
       - name: Set up Node.js with an OIDC-capable npm
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.24.0 # Bundles npm 11.21.3 (Trusted Publishing requires 11.5.1+).
           package-manager-cache: false
