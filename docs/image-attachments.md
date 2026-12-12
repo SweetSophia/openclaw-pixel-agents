@@ -1,9 +1,7 @@
-# Native image follow-ups (unreleased source feature)
+# Native image follow-ups
 
-This guide describes the current source implementation, not an already published
-npm release, deployed office or enabled Gateway. A source build or locally packed
-artifact containing this guide is required. No version bump, publication, pairing
-or activation is implied.
+Requires **1.9.0 or newer** (or a source build containing the feature). Installing
+it does not pair a Gateway device or activate image sending.
 
 ## Enable deliberately
 
@@ -96,10 +94,13 @@ is no office image/prompt journal, secure-erasure guarantee or native-media dele
 promise. OpenClaw/provider/tool retention and existing or later public session
 sharing still apply.
 
-Private image bytes, filename, prompt, target and review token must not appear in
-browser storage, URLs, logs, the public roster/socket or collector. The shared
-office key is retained only in tab memory. Use HTTPS except for the documented
-private loopback/direct-Tailnet transport cases.
+The private control path does not put image bytes, filenames, prompts, targets
+or review tokens in browser storage, URLs, logs, the public roster/socket or
+collector. Separately, when local CLI polling is active, the [public activity
+ticker](configuration.md#private-access) can show text excerpts after OpenClaw
+records them in the transcript. Restrict the entire dashboard for sensitive
+conversations. The shared office key is retained only in tab memory. Use HTTPS
+except for the documented private loopback/direct-Tailnet transport cases.
 
 To disable, set `CONTROL_ATTACHMENTS_ENABLED=false` (or remove it) and restart the
 office. Keep ordinary access/sending only if still wanted. Disabling creates no

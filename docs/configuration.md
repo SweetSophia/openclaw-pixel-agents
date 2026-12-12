@@ -137,7 +137,7 @@ The mounted file must be readable by the image's non-root account; do not make s
 | `ACTIVE_MINUTES` | `30` | Session staleness threshold. |
 | `OPENCLAW_AGENTS_DIR` | `~/.openclaw/agents` | Local transcript directory. |
 | `INGEST_API_TOKEN` | None | Independent shared secret required for ingest ownership. |
-| `INGEST_ORDERING` | `legacy` | `legacy` or `ticket-v1`; invalid explicit values stop startup. `ticket-v1` requires the matching collector mode; see [ordered ingest](../collector/README.md#ordered-ingest). |
+| `INGEST_ORDERING` | `legacy` | Since 1.9.0: `legacy` or `ticket-v1`; invalid explicit values stop startup. `ticket-v1` requires the matching collector mode; see [ordered ingest](../collector/README.md#ordered-ingest). |
 | `RATE_LIMIT_MAX` | `10` | Authenticated ingest requests per minute per token. Ticket issuance and snapshot submission share this budget. |
 | `PRE_AUTH_RATE_LIMIT_MAX` | `5` | Ticket and snapshot POSTs with missing or invalid credentials per minute per IP, enforced before JSON parsing. |
 | `PUBLIC_GET_RATE_LIMIT_MAX` | `512` | Static/SPA GET and HEAD requests per minute per IP. `/api/*` and `/socket.io/*` are exempt; several cold browsers may share an IP. |
@@ -147,11 +147,11 @@ The mounted file must be readable by the image's non-root account; do not make s
 | `OPENCLAW_GATEWAY_URL` | None | Private task Gateway endpoint. Remote connections require encrypted WebSockets; plain connections are loopback-only. No embedded credentials, query or fragment. |
 | `PIXEL_CONTROL_TOKEN` | None | Separate operator key generated for this office. Both this and the Gateway URL are required for task access. |
 | `CONTROL_SEND_ENABLED` | `false` | Existing write opt-in for sending, steering, Stop and conversation model changes; also requires the office device's paired `operator.write` grant and each action's supported native methods. |
-| `CONTROL_ATTACHMENTS_ENABLED` | `false` | Unreleased source feature: exact `true` enables one native PNG/JPEG follow-up only with ordinary private read/write authority and `CONTROL_SEND_ENABLED=true`. Restart required; see [image attachments](image-attachments.md). |
+| `CONTROL_ATTACHMENTS_ENABLED` | `false` | Since 1.9.0, exact `true` enables one native PNG/JPEG follow-up only with ordinary private read/write authority and `CONTROL_SEND_ENABLED=true`. Restart required; see [image attachments](image-attachments.md). |
 | `CONTROL_APPROVALS_ENABLED` | `false` | Only exact `true` opts into native approval review. Requires separately paired `operator.approvals`, supported native methods and record reviewer binding; read/write grants do not imply it. |
 | `CONTROL_SCHEDULES_MANAGE_ENABLED` | `false` | Exact `true` enables a separate scheduling read/admin device, lazily connected after an authenticated schedules visit. See [scheduling setup and recovery](schedules.md). |
 | `OPENCLAW_SCHEDULES_GATEWAY_TOKEN` / `OPENCLAW_SCHEDULES_GATEWAY_PASSWORD` | None | Separate temporary scheduling-device bootstrap credential. Remove after pairing; ordinary bootstrap credentials are never reused. |
-| `CONTROL_DOCUMENTS_EDIT_ENABLED` | `false` | Unreleased source feature: exact `true` enables the separate document read/admin profile, connected only on explicit authenticated editor opening. See [agent documents](agent-documents.md). |
+| `CONTROL_DOCUMENTS_EDIT_ENABLED` | `false` | Since 1.9.0, exact `true` enables the separate document read/admin profile, connected only on explicit authenticated editor opening. See [agent documents](agent-documents.md). |
 | `OPENCLAW_DOCUMENTS_GATEWAY_TOKEN` / `OPENCLAW_DOCUMENTS_GATEWAY_PASSWORD` | None | Separate temporary document-device bootstrap credential; never ordinary/scheduling credentials. Remove after independently approved pairing. |
 | `OPENCLAW_GATEWAY_TOKEN` / `OPENCLAW_GATEWAY_PASSWORD` | None | Temporary server-only bootstrap credential for pairing. Remove after the scoped grant is saved. |
 | `CONTROL_ALLOW_TAILNET_HTTP` | `false` | Explicit direct-Tailscale HTTP exception for private access. Actual local and peer Tailnet socket addresses must qualify; forwarded headers cannot enable it. |
@@ -214,7 +214,7 @@ The shared office key unlocks private task and conversation access; it does not 
 
 Native scheduling requires 1.8.0+ or a source build containing it. Management is independently default-off and uses a separate administrator device, never the ordinary task grant. See [native schedules](schedules.md) for setup, grant/revocation risks, disabled-first creation and unknown-outcome recovery. Package availability does not establish live deployment or permission acceptance.
 
-The unreleased [Agent documents](agent-documents.md) source slice edits only four existing root documents, at most 32 KiB of strict UTF-8. It is independently default-off, uses a separate read/admin device and requires stable native 2026.11.2+ with revision-precondition methods. The local RPC allowlist is not cryptographic narrowing of admin authority; hash checks are optimistic, not atomic against external writers. No uploads/general editing, activation or publication is implied.
+[Agent documents](agent-documents.md) requires 1.9.0 or newer. It edits only four existing root documents, at most 32 KiB of strict UTF-8. It is independently default-off, uses a separate read/admin device and requires a stable Gateway 2026.11.2+ with revision-precondition methods. The local RPC allowlist is not cryptographic narrowing of admin authority; hash checks are optimistic, not atomic against external writers. It does not support uploads or general editing.
 
 Private-control API responses, drafts and credentials are not added to the public office socket or browser storage. Pairing uses the office's own device and scoped permissions. See [task access setup](task-access-setup.md) for the full procedure, key rotation and troubleshooting.
 
