@@ -92,7 +92,7 @@ describe('AgentSidebar drawer mode', () => {
 
     const open = getRuleDeclarations(sidebarCss, '.agent-sidebar.open', DRAWER_MEDIA_QUERY);
     expect(open.get('visibility')).toBe('visible');
-    expect(open.get('transform')).toBe('translateX(0)');
+    expect(open.get('transform')).toBe('translateX(0px)');
   });
 
   it('reduced-motion override covers the higher-specificity .open rule', () => {
@@ -103,13 +103,16 @@ describe('AgentSidebar drawer mode', () => {
       '.agent-sidebar',
       '(prefers-reduced-motion: reduce)',
     );
-    expect(reducedClosed.get('transition')).toBe('visibility 0s');
     const reducedOpen = getRuleDeclarations(
       sidebarCss,
       '.agent-sidebar.open',
       '(prefers-reduced-motion: reduce)',
     );
-    expect(reducedOpen.get('transition')).toBe('visibility 0s');
+    for (const rule of [reducedClosed, reducedOpen]) {
+      expect(rule.get('transition-property')).toBe('visibility');
+      expect(rule.get('transition-duration')).toBe('0s');
+      expect(rule.get('transition-delay')).toBe('0s');
+    }
   });
 
   it('applies the open class from the prop and requests close from the close button', () => {
