@@ -1,6 +1,6 @@
 # Native image follow-ups
 
-Requires **1.9.0 or newer** (or a source build containing the feature). Installing
+Requires **npm package 1.9.1+** or **source build 1.9.0+**. Installing
 it does not pair a Gateway device or activate image sending.
 
 ## Enable deliberately
