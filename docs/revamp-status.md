@@ -41,6 +41,11 @@ These updates are on `main`. They are outside the published 1.9.1 package.
   the filename used to read or delete a layout. Deleting a case variant cannot
   remove the built-in layout. A distinct legacy file remains removable. If
   the server cannot remove an existing file, the editor keeps the selection.
+- [#371](https://github.com/SweetSophia/openclaw-pixel-agents/pull/371) integrated
+  five dependency updates, including Node 26.15.0 in both Docker stages and
+  the shared `qs` dependency. Tests now check both pointer capture requests and
+  verify that retrying an old schedule creation after restart cannot dispatch
+  a duplicate at journal capacity.
 
 ## Merged and source-verified — historical first phase
 
@@ -59,7 +64,7 @@ The older plans' completion checkboxes are reconciled with their merged PRs and
 recorded release ledgers. Fresh 2026-10-26 runtime acceptance is recorded below;
 older feature-specific results remain historical evidence.
 
-## Closeout tasks
+## First-phase closeout tasks
 
 This document reconciles the plans with their source and delivery evidence. The
 accompanying documentation PR records its own review and verification; its
@@ -89,7 +94,7 @@ merged revision `cf1dceb`. A fresh backup and rollback record were retained. Sav
 preferences/layouts and current credentials were preserved. Post-deployment
 acceptance verified eight fresh roster agents, read/send capability, Workspace,
 ready Results files, a repeat Usage read reaching Ready, and the exact tested
-client build. The collector remains active and retired previews remain disabled.
+client build. At that check the collector was active and retired previews were disabled.
 
 Native Chromium confirmed six tabs, a locked Usage panel until the access key is
 entered, and no browser exceptions. That initial acceptance did not establish
@@ -147,7 +152,9 @@ these seven deliveries. No new Gateway permission or real agent task is authoriz
 by a completed source checkbox alone; unsupported capabilities and missing grants
 must be reported honestly rather than bypassed.
 
-Approval contract evidence is the installed OpenClaw 2026.10.3 native schemas and handlers, not live permission or mutation acceptance. Published npm **1.7.0** predates approvals as well as run history and Stop/Steer; this delivery does not publish a new package or roll out a runtime.
+The approval review used OpenClaw 2026.10.3 native schemas and handlers.
+That check did not establish live permissions or mutation acceptance.
+Approvals, run history and Stop/Steer first shipped on npm in **1.8.0**.
 
 Model selection uses native per-conversation semantics with the existing non-admin read/write grant and write opt-in. Known-busy/unknown activity blocks dispatch; work racing the idle check may still switch or restart. Explicit configured-default reset differs from pinning the same model, and a confirmed preference is not execution proof. Unknown outcomes never automatically replay; bounded process-local guards do not survive server restart. Published npm **1.7.0** also predates this implementation.
 
