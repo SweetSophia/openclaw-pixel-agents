@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -174,7 +174,7 @@ it('retries occupied destinations before preview, preserving existing files and 
 });
 it('recovers from a destination created after preview and requires a fresh confirmation', async () => {
   const f = fixture(); let directories = 0; let confirmations = 0;
-  await runConfigure({ home: f.root, output: () => {}, ask: boundedAsk(async (question: string) => {
+  await runConfigure({ home: f.root, output: (text: string) => f.output.push(text), ask: boundedAsk(async (question: string) => {
     if (question.startsWith('New configuration directory')) return ++directories === 1 ? 'raced-office' : 'retry-office';
     if (question.startsWith('Save these new files?')) {
       if (++confirmations === 1) mkdirSync(join(f.root, 'raced-office'));
@@ -183,6 +183,7 @@ it('recovers from a destination created after preview and requires a fresh confi
     return '';
   }) });
   expect(confirmations).toBe(2); expect(readdirSync(join(f.root, 'raced-office'))).toEqual([]);
+  expectRetry(f.output, 'EEXIST', 'raced-office');
   expect(parseEnv(readFileSync(join(f.root, 'retry-office', 'office.env'), 'utf8')).DATA_DIR).toBe(join(f.root, 'retry-office', 'data'));
 });
 it('rejects Unicode line separators before trimming or previewing', async () => {
@@ -201,29 +202,58 @@ it('refuses the implicit PATH command on a simulated Windows dashboard instead o
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `Object.defineProperty(process, 'platform', { value: 'win32' }); const {buildConfiguration}=await import(${JSON.stringify(moduleUrl)}); buildConfiguration({},${JSON.stringify({ home: f.root, cwd: f.root })});`], { encoding: 'utf8', timeout: 5000 });
   expect(result.status).not.toBe(0); expect(result.stderr).toMatch(/directly executable/i);
 });
-it('rejects a missing parent at the directory prompt instead of losing the session after confirmation', async () => {
-  const f = fixture(); let destinations = 0; let questions = 0;
-  await runConfigure({ home: f.root, output: (text: string) => f.output.push(text), ask: async (question: string) => {
-    if (++questions > 25) throw Error('Fixture question limit');
-    if (question.startsWith('New configuration directory')) return ++destinations === 1 ? join(f.root, 'missing-parent', 'office') : 'valid-office';
-    if (question.startsWith('Local OpenClaw')) return process.platform === 'win32' ? process.execPath : '';
+async function retryDestination(f: ReturnType<typeof fixture>, rejected: string, reason: RegExp) {
+  let destinations = 0;
+  let diagnostic: string | undefined;
+  await runConfigure({ home: f.root, output: (text: string) => f.output.push(text), ask: boundedAsk(question => {
+    f.questions.push(question);
+    if (question.startsWith('New configuration directory')) {
+      if (++destinations === 1) return rejected;
+      diagnostic = f.output[f.output.length - 1];
+      return 'valid-office';
+    }
     if (question.startsWith('Save these new files?')) return 'yes';
     return '';
-  } });
+  }) });
   expect(destinations).toBe(2);
+  expect(diagnostic).toMatch(reason);
+  const destination = f.questions.findIndex(question => question.startsWith('New configuration directory'));
+  expect(destination).toBeGreaterThanOrEqual(0);
+  expect(f.questions[destination + 1]).toMatch(/^New configuration directory/);
+  expect(f.questions.filter(question => question.startsWith('Stable absolute office DATA_DIR'))).toHaveLength(1);
+  expect(f.questions.filter(question => question.startsWith('Save these new files?'))).toHaveLength(1);
   expect(readdirSync(f.root)).toEqual(['valid-office']);
+}
+it('rejects a missing parent at the directory prompt instead of losing the session after confirmation', async () => {
+  const f = fixture();
+  await retryDestination(f, join(f.root, 'missing-parent', 'office'), /destination parent must already exist/i);
 });
-it('recovers when the parent disappears after preview and asks for confirmation again', async () => {
+function expectRetry(output: string[], code: string, destination: string) {
+  const message = output.find(text => text.includes(`(${code})`));
+  expect(message).toBeDefined();
+  expect(message).toMatch(/inspect any partial new bundle/i);
+  expect(message).toMatch(/different directory/i);
+  expect(message).not.toContain(destination);
+}
+// A parent replaced by a file can also produce ENOENT on Windows.
+const parentFailures = process.platform === 'win32' ? ['ENOENT'] : ['ENOENT', 'ENOTDIR'];
+it.each(parentFailures)('recovers when the parent changes after preview (%s) and asks for confirmation again', async code => {
   const f = fixture(); const parent = join(f.root, 'parent'); mkdirSync(parent);
-  let destinations = 0; let confirmations = 0; let questions = 0;
-  await runConfigure({ home: f.root, output: () => {}, ask: async (question: string) => {
-    if (++questions > 30) throw Error('Fixture question limit');
+  let destinations = 0; let confirmations = 0;
+  await runConfigure({ home: f.root, output: (text: string) => f.output.push(text), ask: boundedAsk(question => {
     if (question.startsWith('New configuration directory')) return ++destinations === 1 ? join(parent, 'office') : 'recovered-office';
-    if (question.startsWith('Local OpenClaw')) return process.platform === 'win32' ? process.execPath : '';
-    if (question.startsWith('Save these new files?')) { if (++confirmations === 1) rmdirSync(parent); return 'yes'; }
+    if (question.startsWith('Save these new files?')) {
+      if (++confirmations === 1) {
+        rmdirSync(parent);
+        if (code === 'ENOTDIR') writeFileSync(parent, 'keep');
+      }
+      return 'yes';
+    }
     return '';
-  } });
+  }) });
   expect(confirmations).toBe(2);
+  expectRetry(f.output, code, parent);
+  if (code === 'ENOTDIR') expect(readFileSync(parent, 'utf8')).toBe('keep');
   expect(parseEnv(readFileSync(join(f.root, 'recovered-office', 'office.env'), 'utf8')).DATA_DIR).toBe(join(f.root, 'recovered-office', 'data'));
 });
 it('retains an explicitly typed default-shaped state path through multiple destination collisions', async () => {
@@ -243,16 +273,14 @@ it('retains an explicitly typed default-shaped state path through multiple desti
 it('retries an unrepresentable derived roster path at the destination prompt before DATA_DIR', async ({ skip }) => {
   // This real-filesystem fixture uses a double quote, which Windows filenames forbid.
   if (process.platform === 'win32') { skip(); return; }
-  const f = fixture(); let explained = false; let questions = 0; let destinations = 0;
-  await runConfigure({ home: f.root, output: (text: string) => f.output.push(text), ask: async (question: string) => {
-    if (++questions > 20) throw Error('Fixture question limit');
-    if (question.startsWith('New configuration directory')) return ++destinations === 1 ? `O'Brien's "office"` : 'safe-office';
-    if (question.startsWith('Stable absolute office DATA_DIR')) { expect(destinations).toBe(2); explained = /quotes|environment/i.test(f.output.join('\n')); return join(f.root, 'state'); }
-    if (question.startsWith('Local OpenClaw')) return process.platform === 'win32' ? process.execPath : '';
-    if (question.startsWith('Save these new files?')) return 'yes';
-    return '';
-  } });
-  expect(explained).toBe(true);
+  const f = fixture();
+  const bad = `O'Brien's "office"`;
+  await retryDestination(f, bad, /quotes|environment file/i);
+  const prompt = f.questions.find(question => question.startsWith('Stable absolute office DATA_DIR'));
+  expect(prompt).not.toContain(bad);
+  const expected = join(f.root, 'valid-office', 'data');
+  expect(prompt).toContain(`[${expected}]`);
+  expect(parseEnv(readFileSync(join(f.root, 'valid-office', 'office.env'), 'utf8')).DATA_DIR).toBe(expected);
 });
 
 it('guides custom ID/name entry with bounded count/duplicate retries and a literal preview', async () => {
