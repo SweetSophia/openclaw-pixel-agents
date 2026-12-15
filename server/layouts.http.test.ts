@@ -30,6 +30,32 @@ describe("layout mutation lifecycle", () => {
     vi.resetModules();
   });
 
+  it("rejects invalid IDs without reading or deleting a similarly named layout", async () => {
+    const created = await request(app).post("/api/layouts").send({ name: "Keep me" }).expect(200);
+    const { id } = created.body.layout;
+    const path = join(dataDir, "layouts", `${id}.json`);
+    const original = readFileSync(path, "utf8");
+
+    for (const invalid of [`other/${id}`, `other\\${id}`, `../${id}`, "COM1", "x".repeat(65)]) {
+      const url = `/api/layouts/${encodeURIComponent(invalid)}`;
+      await request(app).get(url).expect(400).expect({ error: "Invalid layout ID" });
+      await request(app).delete(url).expect(400).expect({ error: "Invalid layout ID" });
+    }
+
+    expect(readFileSync(path, "utf8")).toBe(original);
+    await request(app).get(`/api/layouts/${id}`).expect(200).expect(created.body.layout);
+  });
+
+  it("protects the default layout from deletion in every casing", async () => {
+    await request(app).get("/api/layouts/default").expect(200);
+    const path = join(dataDir, "layouts", "default.json");
+    const original = readFileSync(path, "utf8");
+    for (const id of ["default", "DEFAULT", "DeFaUlT"]) {
+      await request(app).delete(`/api/layouts/${id}`).expect(403).expect({ error: "Cannot delete default layout" });
+    }
+    expect(readFileSync(path, "utf8")).toBe(original);
+  });
+
   it("does not let a stale PUT recreate a layout deleted by another client", async () => {
     const created = await request(app)
       .post("/api/layouts")

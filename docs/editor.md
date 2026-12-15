@@ -25,7 +25,7 @@ On touch, small movement retains the touch-start placement cell; movement beyond
 
 ## Layout persistence
 
-Furniture edits auto-save after two seconds. Layout revisions prevent a stale browser from silently overwriting newer edits. A deleted layout is not recreated by a late save. The built-in default layout cannot be deleted.
+Furniture edits auto-save after two seconds. Layout revisions prevent a stale browser from silently overwriting newer edits. A deleted layout is not recreated by a late save. The office refuses to delete the built-in `default` layout under any capitalization, including on case-insensitive filesystems.
 
 The layouts directory has a capacity of 100 entries, including stray non-layout files. Delete unused layouts before creating another when the limit is reached. If the warning persists, inspect that directory as the operator; malformed files require operator cleanup.
 

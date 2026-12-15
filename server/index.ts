@@ -46,7 +46,7 @@ import {
   type CliSession,
 } from "./ingestSessions";
 import { createIngestOrdering } from "./ingestOrdering";
-import { isValidLayoutId } from "./layouts";
+import { isValidLayoutId, layoutFilename } from "./layouts";
 import { logger } from "./logger";
 import { atomicWriteFileSync } from "./persistence";
 import { assetCacheHeaders } from "./staticAssets";
@@ -1671,9 +1671,10 @@ function listLayouts(): { layouts: OfficeLayoutDoc[]; overCapacity: boolean } {
 
 
 function loadLayout(id: string): OfficeLayoutDoc | null {
-  if (!isValidLayoutId(id)) return null;
+  const file = layoutFilename(id);
+  if (!file) return null;
   try {
-    const raw = readFileSync(join(LAYOUTS_DIR, `${id}.json`), "utf-8");
+    const raw = readFileSync(join(LAYOUTS_DIR, file), "utf-8");
     const layout = parseOfficeLayoutDoc(JSON.parse(raw));
     if (!layout) logger.warn({ layoutId: id, subsystem: "layout" }, "ignoring invalid layout file");
     return layout;
@@ -1708,9 +1709,10 @@ function saveLayout(layout: OfficeLayoutDoc): boolean {
 }
 
 function deleteLayout(id: string): boolean {
-  if (!isValidLayoutId(id)) return false;
+  const file = layoutFilename(id);
+  if (!file) return false;
   try {
-    unlinkSync(join(LAYOUTS_DIR, `${id}.json`));
+    unlinkSync(join(LAYOUTS_DIR, file));
     return true;
   } catch {
     return false;
@@ -1849,7 +1851,8 @@ app.post("/api/layouts", (req, res) => {
 app.delete("/api/layouts/:id", (req, res) => {
   const { id } = req.params;
   if (!isValidLayoutId(id)) return res.status(400).json({ error: "Invalid layout ID" });
-  if (id === "default") {
+  // Case variants can address the same file on case-insensitive volumes.
+  if (id.toLowerCase() === "default") {
     return res.status(403).json({ error: "Cannot delete default layout" });
   }
   const ok = deleteLayout(id);
