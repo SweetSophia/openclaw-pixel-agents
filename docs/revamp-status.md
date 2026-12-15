@@ -46,6 +46,12 @@ These updates are on `main`. They are outside the published 1.9.1 package.
   the shared `qs` dependency. Tests now check both pointer capture requests and
   verify that retrying an old schedule creation after restart cannot dispatch
   a duplicate at journal capacity.
+- [#372](https://github.com/SweetSophia/openclaw-pixel-agents/pull/372) closed
+  [#343](https://github.com/SweetSophia/openclaw-pixel-agents/issues/343).
+  When a save fails because the destination or its parent changed,
+  [guided setup](configuration.md) shows the error code and advises checking
+  for a partial bundle before retrying. Tests check the prompt order, the
+  suggested data path and retention of an explicitly chosen `DATA_DIR`.
 
 ## Merged and source-verified — historical first phase
 
