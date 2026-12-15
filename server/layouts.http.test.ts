@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Express } from "express";
@@ -30,7 +30,7 @@ describe("layout mutation lifecycle", () => {
     vi.resetModules();
   });
 
-  it("rejects invalid IDs without reading or deleting a similarly named layout", async () => {
+  it("rejects invalid IDs without returning or deleting a similarly named layout", async () => {
     const created = await request(app).post("/api/layouts").send({ name: "Keep me" }).expect(200);
     const { id } = created.body.layout;
     const path = join(dataDir, "layouts", `${id}.json`);
@@ -46,14 +46,35 @@ describe("layout mutation lifecycle", () => {
     await request(app).get(`/api/layouts/${id}`).expect(200).expect(created.body.layout);
   });
 
-  it("protects the default layout from deletion in every casing", async () => {
+  it("refuses deletion when a case variant identifies the built-in layout", async () => {
     await request(app).get("/api/layouts/default").expect(200);
     const path = join(dataDir, "layouts", "default.json");
     const original = readFileSync(path, "utf8");
-    for (const id of ["default", "DEFAULT", "DeFaUlT"]) {
-      await request(app).delete(`/api/layouts/${id}`).expect(403).expect({ error: "Cannot delete default layout" });
+    const alias = join(dataDir, "layouts", "DeFaUlT.json");
+    // On case-sensitive storage, exercise the same file identity via a hard link.
+    const needsLink = !existsSync(alias);
+    if (needsLink) linkSync(path, alias);
+    try {
+      for (const id of ["default", "DeFaUlT"]) {
+        await request(app).delete(`/api/layouts/${id}`).expect(403).expect({ error: "Cannot delete default layout" });
+      }
+      expect(readFileSync(path, "utf8")).toBe(original);
+      expect(readFileSync(alias, "utf8")).toBe(original);
+    } finally {
+      if (needsLink) rmSync(alias, { force: true });
     }
-    expect(readFileSync(path, "utf8")).toBe(original);
+  });
+
+  it("allows deleting a distinct legacy Default.json on case-sensitive storage", async ({ skip }) => {
+    const builtIn = await request(app).get("/api/layouts/default").expect(200);
+    const path = join(dataDir, "layouts", "Default.json");
+    if (existsSync(path)) return skip();
+    const legacy = { ...builtIn.body, id: "Default", name: "Legacy" };
+    writeFileSync(path, JSON.stringify(legacy), { flag: "wx" });
+    await request(app).get("/api/layouts/Default").expect(200).expect(legacy);
+    await request(app).delete("/api/layouts/Default").expect(200);
+    expect(existsSync(path)).toBe(false);
+    await request(app).get("/api/layouts/default").expect(200).expect(builtIn.body);
   });
 
   it("does not let a stale PUT recreate a layout deleted by another client", async () => {

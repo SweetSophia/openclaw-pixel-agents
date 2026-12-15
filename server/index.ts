@@ -46,7 +46,7 @@ import {
   type CliSession,
 } from "./ingestSessions";
 import { createIngestOrdering } from "./ingestOrdering";
-import { isValidLayoutId, layoutFilename } from "./layouts";
+import { isDefaultLayoutFile, isValidLayoutId, layoutFilename } from "./layouts";
 import { logger } from "./logger";
 import { atomicWriteFileSync } from "./persistence";
 import { assetCacheHeaders } from "./staticAssets";
@@ -1708,14 +1708,15 @@ function saveLayout(layout: OfficeLayoutDoc): boolean {
   return true;
 }
 
-function deleteLayout(id: string): boolean {
+function deleteLayout(id: string): "protected" | "deleted" | "missing" {
   const file = layoutFilename(id);
-  if (!file) return false;
+  if (!file) return "missing";
   try {
+    if (isDefaultLayoutFile(LAYOUTS_DIR, file)) return "protected";
     unlinkSync(join(LAYOUTS_DIR, file));
-    return true;
+    return "deleted";
   } catch {
-    return false;
+    return "missing";
   }
 }
 
@@ -1851,12 +1852,11 @@ app.post("/api/layouts", (req, res) => {
 app.delete("/api/layouts/:id", (req, res) => {
   const { id } = req.params;
   if (!isValidLayoutId(id)) return res.status(400).json({ error: "Invalid layout ID" });
-  // Case variants can address the same file on case-insensitive volumes.
-  if (id.toLowerCase() === "default") {
+  const result = deleteLayout(id);
+  if (result === "protected") {
     return res.status(403).json({ error: "Cannot delete default layout" });
   }
-  const ok = deleteLayout(id);
-  if (!ok) {
+  if (result === "missing") {
     return res.status(404).json({ error: "Layout not found" });
   }
   // Broadcast layout removal so connected clients drop the layout
