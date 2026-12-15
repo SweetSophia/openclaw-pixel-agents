@@ -103,7 +103,7 @@ export async function runConfigure({ ask, output, home }) {
     try { paths = writeConfigurationBundle(plan); break; }
     catch (error) {
       if (!['EEXIST', 'ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
-      output('The destination or its parent changed while saving. Choose a different directory and review again; nothing existing was overwritten.');
+      output(`The destination or its parent changed while saving (${error.code}). Nothing existing was overwritten. Inspect any partial new bundle, then choose a different directory and review again.`);
       await destination();
     }
   }
