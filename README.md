@@ -22,7 +22,9 @@ npm install --global openclaw-pixel-agents@latest
 openclaw-pixel-agents --version
 ```
 
-`@latest` selects the npm registry's current release. Run history, Stop/Steer, approvals, model selection, guided configuration, custom rosters and native scheduling were introduced in [1.8.0](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/docs/releases/1.8.0.md).
+`@latest` selects the npm registry's current release. Check that `--version` reports [1.9.2](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/docs/releases/1.9.2.md) or newer for the layout deletion fixes and clearer setup retry messages.
+
+Run history, Stop/Steer, approvals, model selection, guided configuration, custom rosters and native scheduling were introduced in [1.8.0](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/docs/releases/1.8.0.md).
 
 For ordered collector snapshots, private document editing and native image follow-ups, check that the installed npm package is [1.9.1 or newer](https://github.com/SweetSophia/openclaw-pixel-agents/blob/main/docs/releases/1.9.1.md). These features first appeared in [1.9.0 source](https://github.com/SweetSophia/openclaw-pixel-agents/releases/tag/v1.9.0), but that version was never published to npm. Merging a release PR does not change `@latest`.
 

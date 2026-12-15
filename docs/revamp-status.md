@@ -2,9 +2,11 @@
 
 ## Published versions
 
-As of 2026-12-15, **1.9.1** is the latest [npm package](https://www.npmjs.com/package/openclaw-pixel-agents/v/1.9.1)
-and [GitHub release](https://github.com/SweetSophia/openclaw-pixel-agents/releases/tag/v1.9.1).
-Users upgrading from npm 1.8.0 can go directly to [1.9.1](releases/1.9.1.md).
+Check the [npm registry](https://www.npmjs.com/package/openclaw-pixel-agents)
+or run `npm view openclaw-pixel-agents version` to see which version
+`@latest` installs. [GitHub releases](https://github.com/SweetSophia/openclaw-pixel-agents/releases)
+and npm availability can differ. The [1.9.2 upgrade guide](releases/1.9.2.md)
+includes the version check and restart instructions.
 Installing the package leaves existing offices, device grants and feature settings unchanged.
 
 | Version | Availability | What shipped |
@@ -12,6 +14,7 @@ Installing the package leaves existing offices, device grants and feature settin
 | [1.8.0](releases/1.8.0.md) | GitHub and npm on 2026-11-14 | Run history, Stop and Steer, approvals, model selection, scheduling, guided setup and configurable rosters. [#350](https://github.com/SweetSophia/openclaw-pixel-agents/pull/350) |
 | [1.9.0](releases/1.9.0.md) | GitHub on 2026-12-12. The [npm upload failed](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/48978199552). | Restored [native history and pagination](https://github.com/SweetSophia/openclaw-pixel-agents/pull/352), private document editing, image follow-ups and optional [ordered collector snapshots](../collector/README.md#ordered-ingest) via [#357](https://github.com/SweetSophia/openclaw-pixel-agents/pull/357). [#360](https://github.com/SweetSophia/openclaw-pixel-agents/pull/360) |
 | [1.9.1](releases/1.9.1.md) | GitHub and npm on 2026-12-12 | Same office and collector behavior as 1.9.0. [#361](https://github.com/SweetSophia/openclaw-pixel-agents/pull/361) switched the workflow to npm Trusted Publishing. [#362](https://github.com/SweetSophia/openclaw-pixel-agents/pull/362) produced `0e3bfd7` for the [successful publish](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/49027202899). |
+| [1.9.2](releases/1.9.2.md) | Check `npm view openclaw-pixel-agents@1.9.2 version` before upgrading | [Maintenance changes](#192-maintenance-changes) for layout protection, deletion errors and setup retries. |
 
 ### Workspace and conversation controls
 
@@ -30,9 +33,10 @@ remain unsupported. The [phase-two plan](superpowers/plans/2026-10-26-revamp-pha
 records the original scope. The deployment checks below cover the first-phase
 office on 2026-10-26. They do not establish which version or grants are active today.
 
-## Source changes since 1.9.1
+## 1.9.2 maintenance changes
 
-These updates are on `main`. They are outside the published 1.9.1 package.
+These changes follow 1.9.1. Check for version 1.9.2 or newer in the
+installed office to use the layout and guided setup fixes.
 
 - [#363](https://github.com/SweetSophia/openclaw-pixel-agents/pull/363) and
   [#364](https://github.com/SweetSophia/openclaw-pixel-agents/pull/364) updated
