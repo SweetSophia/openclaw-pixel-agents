@@ -174,16 +174,17 @@ it('retries occupied destinations before preview, preserving existing files and 
 });
 it('recovers from a destination created after preview and requires a fresh confirmation', async () => {
   const f = fixture(); let directories = 0; let confirmations = 0;
+  const raced = 'raced-office (EEXIST)'; // The preview can contain the same code as the later diagnostic.
   await runConfigure({ home: f.root, output: (text: string) => f.output.push(text), ask: boundedAsk(async (question: string) => {
-    if (question.startsWith('New configuration directory')) return ++directories === 1 ? 'raced-office' : 'retry-office';
+    if (question.startsWith('New configuration directory')) return ++directories === 1 ? raced : 'retry-office';
     if (question.startsWith('Save these new files?')) {
-      if (++confirmations === 1) mkdirSync(join(f.root, 'raced-office'));
+      if (++confirmations === 1) mkdirSync(join(f.root, raced));
       return 'yes';
     }
     return '';
   }) });
-  expect(confirmations).toBe(2); expect(readdirSync(join(f.root, 'raced-office'))).toEqual([]);
-  expectRetry(f.output, 'EEXIST', 'raced-office');
+  expect(confirmations).toBe(2); expect(readdirSync(join(f.root, raced))).toEqual([]);
+  expectRetry(f.output, 'EEXIST', raced);
   expect(parseEnv(readFileSync(join(f.root, 'retry-office', 'office.env'), 'utf8')).DATA_DIR).toBe(join(f.root, 'retry-office', 'data'));
 });
 it('rejects Unicode line separators before trimming or previewing', async () => {
@@ -229,8 +230,8 @@ it('rejects a missing parent at the directory prompt instead of losing the sessi
   await retryDestination(f, join(f.root, 'missing-parent', 'office'), /destination parent must already exist/i);
 });
 function expectRetry(output: string[], code: string, destination: string) {
-  const message = output.find(text => text.includes(`(${code})`));
-  expect(message).toBeDefined();
+  const message = output.find(text => text.startsWith('The destination or its parent changed while saving'));
+  expect(message).toContain(`(${code})`);
   expect(message).toMatch(/inspect any partial new bundle/i);
   expect(message).toMatch(/different directory/i);
   expect(message).not.toContain(destination);
