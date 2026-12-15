@@ -96,6 +96,14 @@ describe("layout mutation lifecycle", () => {
     expect(existsSync(join(dataDir, "layouts", `${layout.id}.json`))).toBe(false);
   });
 
+  it("reports a failed deletion separately from an already missing layout", async () => {
+    const directory = join(dataDir, "layouts", "unremovable.json");
+    mkdirSync(directory, { recursive: true });
+    await request(app).delete("/api/layouts/unremovable").expect(500).expect({ error: "Internal server error" });
+    expect(existsSync(directory)).toBe(true);
+    await request(app).delete("/api/layouts/absent").expect(404).expect({ error: "Layout not found" });
+  });
+
   it("serves and saves literal Shodan seats without rewriting or revising on GET", async () => {
     const legacy = {
       id: "legacy-seats", name: "Legacy seats", width: 24, height: 16,

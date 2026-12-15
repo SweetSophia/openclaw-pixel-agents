@@ -1715,8 +1715,10 @@ function deleteLayout(id: string): "protected" | "deleted" | "missing" {
     if (isDefaultLayoutFile(LAYOUTS_DIR, file)) return "protected";
     unlinkSync(join(LAYOUTS_DIR, file));
     return "deleted";
-  } catch {
-    return "missing";
+  } catch (error) {
+    // Clients treat 404 as successful deletion, so preserve all other failures.
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return "missing";
+    throw error;
   }
 }
 
