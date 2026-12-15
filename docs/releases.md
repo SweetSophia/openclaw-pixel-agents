@@ -12,9 +12,11 @@ The workflow needs no `NPM_TOKEN` secret.
 
 If a new connection is needed, use a maintainer account with
 [two-factor authentication](https://docs.npmjs.com/configuring-two-factor-authentication/)
-on [npmjs.com](https://www.npmjs.com/package/openclaw-pixel-agents). Create it
-when the reviewed release is ready. The [two-day validation period](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)
-applies to the first successful publish on a new connection.
+on [npmjs.com](https://www.npmjs.com/package/openclaw-pixel-agents). Wait until
+the reviewed release is ready. The [two-day validation period](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)
+starts when you create the connection. The first publish must succeed within
+those two days. If the connection expires, delete the expired connection and
+create a new one when you are ready to publish.
 
 On the npm package page, open **Settings → Trusted publishing** and check
 the **GitHub Actions** connection against these values.
