@@ -365,7 +365,9 @@ describe('confirmed native schedule mutations without replay', () => {
     await expect(f.service.submit('main', input)).rejects.toMatchObject({ code: 'schedule-changed' });
     expect(vi.mocked(f.manager.request).mock.calls.filter(call => call[0] === 'cron.update')).toHaveLength(501);
   });
-  it.each([false, true])('500_accumulated_create_attempts_do_not_block_safe_updates_or_allow_old_add_replay (uncertain: %s)', async uncertain => {
+  // Confirmed creates commit twice each, including file and directory fsync.
+  // Allow for runner disk latency while exercising all 500 real reservations.
+  it.each([false, true])('500_accumulated_create_attempts_do_not_block_safe_updates_or_allow_old_add_replay (uncertain: %s)', { timeout: 15_000 }, async uncertain => {
     const f = fixture(); vi.useFakeTimers(); const start = Date.now(); let first!: ScheduleConfirmation;
     const original = vi.mocked(f.manager.request).getMockImplementation()!;
     if (uncertain) vi.mocked(f.manager.request).mockImplementation(async (...args) => {
@@ -380,7 +382,11 @@ describe('confirmed native schedule mutations without replay', () => {
     vi.setSystemTime(start + 500 * 60001);
     expect((await submit(f, { kind: 'enabled', jobId: 'job-1', revision: 'revision-1', enabled: true })).state).toBe('confirmed');
     expect(f.journal.list('main')).toHaveLength(500);
-    expect(await f.service.submit('main', { operationId: first.operationId, intent: first.intent })).toMatchObject({ state: uncertain ? 'unknown' : 'confirmed' });
+    const retry = { operationId: first.operationId, intent: first.intent };
+    const expected = { state: uncertain ? 'unknown' : 'confirmed' };
+    expect(await f.service.submit('main', retry)).toMatchObject(expected);
+    const restarted = await f.restart();
+    expect(await restarted.submit('main', retry)).toMatchObject(expected);
     expect(vi.mocked(f.manager.request).mock.calls.filter(call => call[0] === 'cron.add')).toHaveLength(500);
   });
   it('retains_unknown_update_recovery_at_capacity_and_admits_new_work_after_explicit_resolution', async () => {

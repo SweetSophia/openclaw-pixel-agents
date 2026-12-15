@@ -12,10 +12,6 @@ beforeEach(() => {
     constructor(callback: () => void) { resize = callback; }
     observe() {} disconnect() {}
   });
-  vi.stubGlobal('PointerEvent', class extends MouseEvent {
-    pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; }
-  });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const left = this.classList.contains('office-viewport') ? 12 : 0;
     const top = this.classList.contains('office-viewport') ? 240 : 0;
@@ -86,6 +82,8 @@ describe('office canvas controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
     fireEvent.click(screen.getByRole('button', { name: 'Pan office' }));
     const pan = screen.getByRole('region', { name: 'Pan office view' });
+    // jsdom only tracks the mouse as active, even for synthetic touch pointers.
+    const capture = vi.spyOn(pan, 'setPointerCapture').mockImplementation(() => {});
     fireEvent.pointerDown(pan, { pointerId: 1, clientX: 100, clientY: 100 });
     fireEvent.pointerMove(pan, { pointerId: 1, clientX: 120, clientY: 100 });
     expect(world().style.left).toBe('calc(50% + 20px)');
@@ -93,6 +91,7 @@ describe('office canvas controls', () => {
     fireEvent.pointerMove(pan, { pointerId: 1, clientX: 150, clientY: 100 });
     expect(world().style.left).toBe('calc(50% + 20px)');
     fireEvent.pointerDown(pan, { pointerId: 2, clientX: 100, clientY: 100 });
+    expect(capture.mock.calls).toEqual([[1], [2]]);
     fireEvent(window, new Event('blur'));
     fireEvent.pointerMove(pan, { pointerId: 2, clientX: 150, clientY: 100 });
     expect(world().style.left).toBe('calc(50% + 20px)');
@@ -102,8 +101,10 @@ describe('office canvas controls', () => {
     const { world } = setup();
     fireEvent.click(screen.getByRole('button', { name: 'Pan office' }));
     const pan = screen.getByRole('region', { name: 'Pan office view' });
+    const capture = vi.spyOn(pan, 'setPointerCapture').mockImplementation(() => {});
     fireEvent.pointerDown(pan, { pointerId: 1, clientX: 212, clientY: 440 });
     fireEvent.pointerDown(pan, { pointerId: 2, clientX: 412, clientY: 440 });
+    expect(capture.mock.calls).toEqual([[1], [2]]);
     fireEvent.pointerMove(pan, { pointerId: 2, clientX: 612, clientY: 440 });
     expect(world().style.width).toBe('1536px');
     expect(world().style.left).toBe('calc(50% + 184px)');
