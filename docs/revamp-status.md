@@ -3,7 +3,7 @@
 ## Published versions
 
 Check the [npm registry](https://www.npmjs.com/package/openclaw-pixel-agents)
-or run `npm view openclaw-pixel-agents version` to see which version
+or run `npm view openclaw-pixel-agents@latest version` to see which version
 `@latest` installs. [GitHub releases](https://github.com/SweetSophia/openclaw-pixel-agents/releases)
 and npm availability can differ. The [1.9.2 upgrade guide](releases/1.9.2.md)
 includes the version check and restart instructions.
