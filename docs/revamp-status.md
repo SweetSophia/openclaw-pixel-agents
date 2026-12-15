@@ -1,36 +1,57 @@
 # Revamp status
 
-First-phase closeout recorded on 2026-10-26 against source and verified live runtime revision `ad7acb3`
-(Usage PR #323, dependency PR #324 and reconnect reliability PR #326).
-This tracker separates merged source, recorded deployment evidence and work still
-requiring qualification. A source merge does not establish what a live office or
-an already published npm package is running.
+## Published versions
 
-The user subsequently authorized the seven-delivery [phase-two plan](superpowers/plans/2026-10-26-revamp-phase-two.md), starting with npm 1.7.0 publication. That work is tracked below; the first-phase evidence remains historical.
+As of 2026-12-15, **1.9.1** is the latest [npm package](https://www.npmjs.com/package/openclaw-pixel-agents/v/1.9.1)
+and [GitHub release](https://github.com/SweetSophia/openclaw-pixel-agents/releases/tag/v1.9.1).
+Users upgrading from npm 1.8.0 can go directly to [1.9.1](releases/1.9.1.md).
+Installing the package leaves existing offices, device grants and feature settings unchanged.
 
-## 1.8.0 release preparation — 2026-11-11
+| Version | Availability | What shipped |
+| --- | --- | --- |
+| [1.8.0](releases/1.8.0.md) | GitHub and npm on 2026-11-14 | Run history, Stop and Steer, approvals, model selection, scheduling, guided setup and configurable rosters. [#350](https://github.com/SweetSophia/openclaw-pixel-agents/pull/350) |
+| [1.9.0](releases/1.9.0.md) | GitHub on 2026-12-12. The [npm upload failed](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/48978199552). | Restored [native history and pagination](https://github.com/SweetSophia/openclaw-pixel-agents/pull/352), private document editing, image follow-ups and optional [ordered collector snapshots](../collector/README.md#ordered-ingest) via [#357](https://github.com/SweetSophia/openclaw-pixel-agents/pull/357). [#360](https://github.com/SweetSophia/openclaw-pixel-agents/pull/360) |
+| [1.9.1](releases/1.9.1.md) | GitHub and npm on 2026-12-12 | Same office and collector behavior as 1.9.0. [#361](https://github.com/SweetSophia/openclaw-pixel-agents/pull/361) switched the workflow to npm Trusted Publishing. [#362](https://github.com/SweetSophia/openclaw-pixel-agents/pull/362) produced `0e3bfd7` for the [successful publish](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/49027202899). |
 
-Native image follow-ups are currently an **unreleased, default-off source feature**
-under local qualification; see the [operator guide](image-attachments.md). They
-reuse ordinary private read/write authority, require both send/image opt-ins and
-an office restart, and add no automatic activation. This note does not claim npm
-availability, hosted CI clearance, merge, deployment or real-upload acceptance.
+### Workspace and conversation controls
 
-The merged source through `18554ae` includes run history, Stop/Steer, approvals,
-model selection and its hardening, guided configuration, custom rosters and native
-scheduling. [1.8.0 release notes](releases/1.8.0.md) describe that combined delivery.
-Its preparation PR updates version metadata and guides, not runtime behavior or
-dependencies. Release-PR qualification/checks must pass independently of the older
-feature evidence below.
+Both features are off by default and require a compatible stable Gateway
+**2026.11.2 or newer** with the corresponding methods and permissions.
 
-Publication remains pending: npm's `latest` and the latest stable GitHub Release
-were verified as **1.7.0** on 2026-11-11. This preparation does not create a tag,
-publish a GitHub Release/npm artifact, enable grants, send a real task or deploy
-the office. Publishing requires a separate explicit operator action and public
-artifact/install verification under the [release procedure](releases.md).
+- [Agent documents](agent-documents.md) uses a separately approved administrator
+  device. The editor checks revisions before saving an existing root `AGENTS.md`,
+  `SOUL.md`, `USER.md` or `MEMORY.md` file of up to 32 KiB.
+- [Image follow-ups](image-attachments.md) use the ordinary read/write device.
+  Enable both sending and images, then restart the office. Review one PNG or
+  JPEG with text before sending it to an existing writable conversation.
 
-Runtime evidence below is historical, not a fresh inspection of the running office.
-No 1.8.0 live rollout or native permission/mutation acceptance is claimed.
+Arbitrary workspace editing, general file uploads and non-image attachments
+remain unsupported. The [phase-two plan](superpowers/plans/2026-10-26-revamp-phase-two.md)
+records the original scope. The deployment checks below cover the first-phase
+office on 2026-10-26. They do not establish which version or grants are active today.
+
+## Source changes since 1.9.1
+
+These updates are on `main`. They are outside the published 1.9.1 package.
+
+- [#363](https://github.com/SweetSophia/openclaw-pixel-agents/pull/363) and
+  [#364](https://github.com/SweetSophia/openclaw-pixel-agents/pull/364) updated
+  CI, the Docker image and development dependencies, including jsdom 31.
+- [#370](https://github.com/SweetSophia/openclaw-pixel-agents/pull/370) validates
+  the filename used to read or delete a layout. Deleting a case variant cannot
+  remove the built-in layout. A distinct legacy file remains removable. If
+  the server cannot remove an existing file, the editor keeps the selection.
+- [#371](https://github.com/SweetSophia/openclaw-pixel-agents/pull/371) integrated
+  five dependency updates, including Node 26.15.0 in both Docker stages and
+  the shared `qs` dependency. Tests now check both pointer capture requests and
+  verify that retrying an old schedule creation after restart cannot dispatch
+  a duplicate at journal capacity.
+- [#372](https://github.com/SweetSophia/openclaw-pixel-agents/pull/372) closed
+  [#343](https://github.com/SweetSophia/openclaw-pixel-agents/issues/343).
+  When a save fails because the destination or its parent changed,
+  [guided setup](configuration.md) shows the error code and advises checking
+  for a partial bundle before retrying. Tests check the prompt order, the
+  suggested data path and retention of an explicitly chosen `DATA_DIR`.
 
 ## Merged and source-verified — historical first phase
 
@@ -49,7 +70,7 @@ The older plans' completion checkboxes are reconciled with their merged PRs and
 recorded release ledgers. Fresh 2026-10-26 runtime acceptance is recorded below;
 older feature-specific results remain historical evidence.
 
-## Closeout tasks
+## First-phase closeout tasks
 
 This document reconciles the plans with their source and delivery evidence. The
 accompanying documentation PR records its own review and verification; its
@@ -79,7 +100,7 @@ merged revision `cf1dceb`. A fresh backup and rollback record were retained. Sav
 preferences/layouts and current credentials were preserved. Post-deployment
 acceptance verified eight fresh roster agents, read/send capability, Workspace,
 ready Results files, a repeat Usage read reaching Ready, and the exact tested
-client build. The collector remains active and retired previews remain disabled.
+client build. At that check the collector was active and retired previews were disabled.
 
 Native Chromium confirmed six tabs, a locked Usage panel until the access key is
 entered, and no browser exceptions. That initial acceptance did not establish
@@ -106,10 +127,9 @@ and dependencies. Saved preferences/layouts and current credentials were preserv
 Repeat live acceptance at 19:32 UTC verified Ready Usage and Results, Workspace,
 eight fresh roster agents, read/send capability, the exact tested client, an active
 collector and disabled retired previews. No real task was sent. The earlier
-`cf1dceb` snapshot remains historical; the current qualified live revision and
-dependency tree are `ad7acb3`. At first-phase closeout, npm remained 1.6.0 and
-onboarding/Usage publication was separate release work. Phase two now authorizes
-that publication, which subsequently completed as npm 1.7.0. These historical
+`cf1dceb` snapshot was superseded by `ad7acb3` at first-phase closeout.
+At that point npm remained at 1.6.0. Onboarding and Usage subsequently
+shipped in npm 1.7.0. These historical
 runtime checks do not establish a later run-history or Stop/Steer deployment.
 
 ## Phase-two tasks
@@ -117,7 +137,9 @@ runtime checks do not establish a later run-history or Stop/Steer deployment.
 The user explicitly authorized the previously proposed roadmap after the first
 phase was complete. The [phase-two plan](superpowers/plans/2026-10-26-revamp-phase-two.md)
 records dependencies, acceptance criteria and the shared verification/review
-contract. The coordinator owns integration and merge decisions.
+contract. The coordinator owns integration and merge decisions. Each row
+records what was verified at merge time. See the [release table](#published-versions)
+for later npm availability.
 
 | Order | Delivery | State / owner | Branch or next gate |
 | --- | --- | --- | --- |
@@ -127,7 +149,7 @@ contract. The coordinator owns integration and merge decisions.
 | 4 | Approval handling | Complete — Codex coordinator | [#332](https://github.com/SweetSophia/openclaw-pixel-agents/pull/332), squash merge `56181af` on 2026-10-29 UTC; [spec](superpowers/specs/2026-10-29-approvals.md), [plan](superpowers/plans/2026-10-29-approvals.md) and [operator guide](task-access-setup.md#private-approval-handling). Scoped authority, inspected one-time decisions, first-answer truth, bounded no-replay and historical suppression. Independent review fixes include proven pre-dispatch recovery and terminal-error private-state clearing. Final `c1a3822` passed 1,723 tests, types/coverage/build/package/both audits, exact-source Docker API/SPA and hard synthetic browser checks for keyboard/phone geometry, recovery, latches and private-state cleanup. The full review window elapsed, protected PR checks passed, and exact post-merge `main` [CI](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/40976651227) and [CodeQL](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/40976651099) passed. No live mutation, deployment or later npm publication is claimed. |
 | 5 | Model selection | Complete — Codex coordinator | Original [#334](https://github.com/SweetSophia/openclaw-pixel-agents/pull/334) merged as `7bd8809` on 2026-10-30 UTC, matching reviewed `eeaf4da`; its exact post-merge `main` [CI](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/41105806956) and [CodeQL](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/41105806958) passed. That is historical delivery evidence, including the original 1,844-test/source qualification. Late bot adjudication led to bounded reconciliation/diagnostics (`9a6d46d`), local deadline/monotonic/modal-owner changes (`1379f25`), then a measured native disabled-control focus fix (`8f03fda`). Hardening [#335](https://github.com/SweetSophia/openclaw-pixel-agents/pull/335) merged as `6012e82` at 20:08:42 UTC on 2026-10-30, after the new full Ready window and exact-head protected merge without admin bypass; its tree matches reviewed `71384ba`. Exact post-merge `main` [CI](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/41120931299) and [CodeQL](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/41120931437) completed successfully. See [spec](superpowers/specs/2026-10-30-model-selection.md), [plan](superpowers/plans/2026-10-30-model-selection.md) and [operator guide](task-access-setup.md#conversation-model-selection). Complete means verified source delivery, not model deployment, live acceptance or npm publication. |
 | 6 | Scheduling | Complete — source delivery, Codex coordinator | [#349](https://github.com/SweetSophia/openclaw-pixel-agents/pull/349), squash merge `18554ae` on 2026-11-11. Its tree `dcc07327e654747f012e043e9c9464d760c35aab` matches reviewed remediation `c0d93e2`: 2,414 tests, types/coverage/build/installed package, Docker, targeted synthetic production-browser checks and both audits (zero vulnerabilities). Independent remediation review passed; all 18 bot threads were adjudicated/resolved and Kody's follow-up reported no issues. Kilo's second run was unavailable due to provider rate limiting and Sourcery skipped size; neither is counted as clearance. Required checks passed without bypass; exact post-merge [CI](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/43071092113) and [CodeQL](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/43071092123) passed. [Approved spec](superpowers/specs/2026-11-10-agent-scheduling-design.md), [historical execution record](superpowers/plans/2026-11-10-agent-scheduling.md#execution-status-2026-11-10), [operator guide](schedules.md). Default-off separate admin device, native CAS and durable no-replay recovery. No live grants, tasks, deployment or npm publication claimed. |
-| 7 | Workspace editing and attachments | In progress — Codex coordinator | [Agent documents source slice](agent-documents.md): four existing root files, 32 KiB, separate default-off admin device, explicit revision-checked saves. Source implementation and synthetic qualification do not imply merge, release, live approval or activation. General editing, uploads and attachments remain pending. |
+| 7 | Workspace editing and attachments | Partial — Codex coordinator | [Document editing](https://github.com/SweetSophia/openclaw-pixel-agents/pull/353), [save diagnostics](https://github.com/SweetSophia/openclaw-pixel-agents/pull/354) and [image follow-ups](https://github.com/SweetSophia/openclaw-pixel-agents/pull/356) shipped in npm 1.9.1. See [supported operations and limits](#workspace-and-conversation-controls). General uploads and other attachment types remain outside the shipped scope. |
 
 Historical local hardening qualification on exact product `8f03fdad61172a253524cf4d2b01015d2081983c` passed all nine release gates (1,880 tests), exact-source Docker API/SPA/bundle startup and a new seven-size real-parent browser run. Native disabled-control hits retain local focus; actual 30-second stalled-write settlement and late-response fencing passed. Independent clock/monotonic boundaries use explicit synthetic substitutions; private API/socket/visibility inputs, fallback fonts and synthetic-only no-sandbox Chrome remain local-test limits. Scoped axe had zero violations/incomplete checks, screenshots were inspected and owned cleanup verified. See the [hardening qualification record](superpowers/plans/2026-10-30-model-selection.md#late-feedback-hardening-follow-up-pr-335); this local proof remains distinct from the separately verified PR #335 merge/main evidence above and the later 1.8.0 preparation.
 
@@ -136,7 +158,9 @@ these seven deliveries. No new Gateway permission or real agent task is authoriz
 by a completed source checkbox alone; unsupported capabilities and missing grants
 must be reported honestly rather than bypassed.
 
-Approval contract evidence is the installed OpenClaw 2026.10.3 native schemas and handlers, not live permission or mutation acceptance. Published npm **1.7.0** predates approvals as well as run history and Stop/Steer; this delivery does not publish a new package or roll out a runtime.
+The approval review used OpenClaw 2026.10.3 native schemas and handlers.
+That check did not establish live permissions or mutation acceptance.
+Approvals, run history and Stop/Steer first shipped on npm in **1.8.0**.
 
 Model selection uses native per-conversation semantics with the existing non-admin read/write grant and write opt-in. Known-busy/unknown activity blocks dispatch; work racing the idle check may still switch or restart. Explicit configured-default reset differs from pinning the same model, and a confirmed preference is not execution proof. Unknown outcomes never automatically replay; bounded process-local guards do not survive server restart. Published npm **1.7.0** also predates this implementation.
 
@@ -149,8 +173,7 @@ startup-only `AGENT_ROSTER_PATH`. Guided configuration merged through
 [#341](https://github.com/SweetSophia/openclaw-pixel-agents/pull/341) as `0fab7ed`
 on 2026-11-03; configurable rosters merged through
 [#344](https://github.com/SweetSophia/openclaw-pixel-agents/pull/344) as `27baa90`
-on the same date. Both are included in the prepared 1.8.0 source, not in published
-**1.7.0**. These merges do not establish a live rollout or npm publication.
+on the same date. Both shipped in [1.8.0](releases/1.8.0.md).
 
 Local qualification on 2026-11-03 exercised the actual installed tarball's API
 and socket snapshots, configuration-only restarts, retained appearances and
@@ -160,5 +183,5 @@ isolated, sandboxed Chrome exercised custom-agent selection, appearance saving,
 literal Unicode/HTML-looking names and desktop/narrow-screen layouts. These
 synthetic checks used no real Gateway credentials or tasks. They do not establish
 native Windows support, large-roster performance or live Gateway acceptance.
-Those feature-local checks are historical; the 1.8.0 release PR records its own
-qualification and protected checks before any later publication.
+The [1.8.0 release PR](https://github.com/SweetSophia/openclaw-pixel-agents/pull/350)
+records the separate qualification of that release.

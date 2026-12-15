@@ -4,11 +4,22 @@ The package name is `openclaw-pixel-agents`. Merging a pull request or pushing a
 
 ## Set up npm Trusted Publishing
 
-Set this up on [npmjs.com](https://www.npmjs.com/package/openclaw-pixel-agents) with the npm account that maintains the existing package and has [two-factor authentication](https://docs.npmjs.com/configuring-two-factor-authentication/) enabled. You do not need an npm organization, a local npm CLI, or a GitHub Actions secret.
+This repository first published through npm Trusted Publishing in the
+[successful 1.9.1 run](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/49027202899).
+For routine releases, keep the existing publisher if its settings match the
+table below. GitHub Actions authenticates with a short-lived identity token.
+The workflow needs no `NPM_TOKEN` secret.
 
-Wait until the Trusted Publishing workflow is merged and the next release has passed review and is ready to publish. npm requires the first successful publish within [two days of creating the connection](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry).
+If a new connection is needed, use a maintainer account with
+[two-factor authentication](https://docs.npmjs.com/configuring-two-factor-authentication/)
+on [npmjs.com](https://www.npmjs.com/package/openclaw-pixel-agents). Wait until
+the reviewed release is ready. The [two-day validation period](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)
+starts when you create the connection. The first publish must succeed within
+those two days. If the connection expires, delete the expired connection and
+create a new one when you are ready to publish.
 
-On the npm package page, open **Settings → Trusted publishing**, select **GitHub Actions**, and enter:
+On the npm package page, open **Settings → Trusted publishing** and check
+the **GitHub Actions** connection against these values.
 
 | Field | Value |
 | --- | --- |
@@ -18,7 +29,11 @@ On the npm package page, open **Settings → Trusted publishing**, select **GitH
 | Environment name | Leave blank |
 | Allowed actions | Enable direct `npm publish`; stage-only is not enough for this workflow |
 
-Save the publisher before publishing the next GitHub Release. Compare the saved fields with the table: [npm does not verify the connection at save time](https://docs.npmjs.com/trusted-publishers/#troubleshooting). If you cannot access package settings, an npm maintainer must do this step. After confirming the first Trusted Publishing publication below, remove the old `NPM_TOKEN` Actions secret if nothing else uses it and revoke the obsolete automation token.
+Save any new publisher before publishing the GitHub Release. Check the saved
+fields carefully because [npm does not verify them at save time](https://docs.npmjs.com/trusted-publishers/#troubleshooting).
+When retiring a publishing token, check for other consumers first. Removing
+the GitHub secret leaves the npm credential intact. [Revoke the obsolete token
+on npm](https://docs.npmjs.com/trusted-publishers/#migration-tip) separately.
 
 ## Prepare a version
 
@@ -57,8 +72,8 @@ Pull request checks and the package smoke test do not verify npm's publisher bin
 Verify the registry and a public install separately. Replace the example version with the one just published:
 
 ```sh
-npm view openclaw-pixel-agents@1.8.0 version dist.integrity dist.tarball
-npm exec --yes --package=openclaw-pixel-agents@1.8.0 -- openclaw-pixel-agents --version
+npm view openclaw-pixel-agents@1.9.1 version dist.integrity dist.tarball
+npm exec --yes --package=openclaw-pixel-agents@1.9.1 -- openclaw-pixel-agents --version
 ```
 
 Metadata and tarball availability can propagate separately. Allow a short bounded retry after an accepted upload; never republish an accepted immutable version. A successful upload alone does not prove that the public package installs. If a run fails during publication, check whether npm accepted the version before retrying. Corrected artifacts need a new version.
