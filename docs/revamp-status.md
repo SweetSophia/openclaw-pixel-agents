@@ -5,7 +5,7 @@
 Check the [npm registry](https://www.npmjs.com/package/openclaw-pixel-agents)
 or run `npm view openclaw-pixel-agents@latest version` to see which version
 `@latest` installs. [GitHub releases](https://github.com/SweetSophia/openclaw-pixel-agents/releases)
-and npm availability can differ. The [1.9.2 upgrade guide](releases/1.9.2.md)
+and npm availability can differ. The [1.9.3 upgrade guide](releases/1.9.3.md)
 includes the version check and restart instructions.
 Installing the package leaves existing offices, device grants and feature settings unchanged.
 
@@ -15,6 +15,7 @@ Installing the package leaves existing offices, device grants and feature settin
 | [1.9.0](releases/1.9.0.md) | GitHub on 2026-12-12. The [npm upload failed](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/48978199552). | Restored [native history and pagination](https://github.com/SweetSophia/openclaw-pixel-agents/pull/352), private document editing, image follow-ups and optional [ordered collector snapshots](../collector/README.md#ordered-ingest) via [#357](https://github.com/SweetSophia/openclaw-pixel-agents/pull/357). [#360](https://github.com/SweetSophia/openclaw-pixel-agents/pull/360) |
 | [1.9.1](releases/1.9.1.md) | GitHub and npm on 2026-12-12 | Same office and collector behavior as 1.9.0. [#361](https://github.com/SweetSophia/openclaw-pixel-agents/pull/361) switched the workflow to npm Trusted Publishing. [#362](https://github.com/SweetSophia/openclaw-pixel-agents/pull/362) produced `0e3bfd7` for the [successful publish](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/49027202899). |
 | [1.9.2](releases/1.9.2.md) | GitHub and npm on 2026-12-15 | [Maintenance changes](#192-maintenance-changes) for layout protection, deletion errors and setup retries. |
+| [1.9.3](releases/1.9.3.md) | Check `npm view openclaw-pixel-agents@1.9.3 version` before upgrading | [Maintenance changes](#193-maintenance-changes) for malformed CLI output handling and refreshed build tooling. |
 
 ### Workspace and conversation controls
 
@@ -33,6 +34,21 @@ remain unsupported. The [phase-two plan](superpowers/plans/2026-10-26-revamp-pha
 records the original scope. The deployment checks below cover the first-phase
 office on 2026-10-26. They do not establish which version or grants are active today.
 
+## 1.9.3 maintenance changes
+
+These changes follow 1.9.2. Check for version 1.9.3 or newer in the
+installed office to use the malformed CLI output and refreshed dependency fixes.
+
+- [#380](https://github.com/SweetSophia/openclaw-pixel-agents/pull/380) integrated
+  five dependency updates, including React type definitions 19.3.4, PostCSS
+  8.5.35, concurrently 10.1.0, CodeQL actions 4.39.7 and Node.js 26.15.1 in both
+  Docker stages.
+- [#381](https://github.com/SweetSophia/openclaw-pixel-agents/pull/381) makes
+  malformed CLI session output a transient source error. The CLI now requires a
+  JSON `sessions` array; missing, null, non-array and invalid JSON responses
+  preserve the last good session snapshot. A valid empty array remains a
+  successful snapshot, and CLI/ingest ownership is unchanged.
+
 ## 1.9.2 maintenance changes
 
 These changes follow 1.9.1. Check for version 1.9.2 or newer in the
@@ -50,8 +66,6 @@ installed office to use the layout and guided setup fixes.
   the shared `qs` dependency. Tests now check both pointer capture requests and
   verify that retrying an old schedule creation after restart cannot dispatch
   a duplicate at journal capacity.
-- [#380](https://github.com/SweetSophia/openclaw-pixel-agents/pull/380) later
-  refreshed the Docker stages to Node 26.15.1 after the 1.9.2 release.
 - [#372](https://github.com/SweetSophia/openclaw-pixel-agents/pull/372) closed
   [#343](https://github.com/SweetSophia/openclaw-pixel-agents/issues/343).
   When a save fails because the destination or its parent changed,

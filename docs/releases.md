@@ -72,8 +72,8 @@ Pull request checks and the package smoke test do not verify npm's publisher bin
 Verify the registry and a public install separately. Replace the example version with the one just published:
 
 ```sh
-npm view openclaw-pixel-agents@1.9.2 version dist.integrity dist.tarball
-npm exec --yes --package=openclaw-pixel-agents@1.9.2 -- openclaw-pixel-agents --version
+npm view openclaw-pixel-agents@1.9.3 version dist.integrity dist.tarball
+npm exec --yes --package=openclaw-pixel-agents@1.9.3 -- openclaw-pixel-agents --version
 ```
 
 Metadata and tarball availability can propagate separately. Allow a short bounded retry after an accepted upload; never republish an accepted immutable version. A successful upload alone does not prove that the public package installs. If a run fails during publication, check whether npm accepted the version before retrying. Corrected artifacts need a new version.
