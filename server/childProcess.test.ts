@@ -55,4 +55,55 @@ describe("CLI child-process environment", () => {
     await expect(pollSessions(execFileStub as unknown as typeof execFile))
       .resolves.toMatchObject({ sessions: [], count: 0 });
   });
+
+  it.each([
+    ["missing sessions", '{}'],
+    ["null sessions", '{"sessions":null,"count":0}'],
+    ["string sessions", '{"sessions":"invalid","count":0}'],
+    ["object sessions", '{"sessions":{},"count":0}'],
+    ["non-object JSON", 'null'],
+  ])("reports malformed CLI output for %s as a transient source error", async (_label, stdout) => {
+    const execFileStub = vi.fn((...args: unknown[]) => {
+      const callback = args[3] as (error: null, stdout: string, stderr: string) => void;
+      callback(null, stdout, "");
+      return {};
+    });
+
+    await expect(pollSessions(execFileStub as unknown as typeof execFile))
+      .resolves.toMatchObject({
+        sessions: [],
+        count: 0,
+        sourceError: true,
+        cliFailureKind: "transient",
+        error: expect.any(TypeError),
+      });
+  });
+
+  it("keeps a valid empty sessions array as a successful snapshot", async () => {
+    const execFileStub = vi.fn((...args: unknown[]) => {
+      const callback = args[3] as (error: null, stdout: string, stderr: string) => void;
+      callback(null, '{"sessions":[],"count":0}', "");
+      return {};
+    });
+
+    await expect(pollSessions(execFileStub as unknown as typeof execFile))
+      .resolves.toEqual({ sessions: [], count: 0 });
+  });
+
+  it("reports invalid JSON as a transient source error", async () => {
+    const execFileStub = vi.fn((...args: unknown[]) => {
+      const callback = args[3] as (error: null, stdout: string, stderr: string) => void;
+      callback(null, '{"sessions":[', "");
+      return {};
+    });
+
+    await expect(pollSessions(execFileStub as unknown as typeof execFile))
+      .resolves.toMatchObject({
+        sessions: [],
+        count: 0,
+        sourceError: true,
+        cliFailureKind: "transient",
+        error: expect.any(SyntaxError),
+      });
+  });
 });

@@ -14,7 +14,7 @@ Installing the package leaves existing offices, device grants and feature settin
 | [1.8.0](releases/1.8.0.md) | GitHub and npm on 2026-11-14 | Run history, Stop and Steer, approvals, model selection, scheduling, guided setup and configurable rosters. [#350](https://github.com/SweetSophia/openclaw-pixel-agents/pull/350) |
 | [1.9.0](releases/1.9.0.md) | GitHub on 2026-12-12. The [npm upload failed](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/48978199552). | Restored [native history and pagination](https://github.com/SweetSophia/openclaw-pixel-agents/pull/352), private document editing, image follow-ups and optional [ordered collector snapshots](../collector/README.md#ordered-ingest) via [#357](https://github.com/SweetSophia/openclaw-pixel-agents/pull/357). [#360](https://github.com/SweetSophia/openclaw-pixel-agents/pull/360) |
 | [1.9.1](releases/1.9.1.md) | GitHub and npm on 2026-12-12 | Same office and collector behavior as 1.9.0. [#361](https://github.com/SweetSophia/openclaw-pixel-agents/pull/361) switched the workflow to npm Trusted Publishing. [#362](https://github.com/SweetSophia/openclaw-pixel-agents/pull/362) produced `0e3bfd7` for the [successful publish](https://github.com/SweetSophia/openclaw-pixel-agents/actions/runs/49027202899). |
-| [1.9.2](releases/1.9.2.md) | Check `npm view openclaw-pixel-agents@1.9.2 version` before upgrading | [Maintenance changes](#192-maintenance-changes) for layout protection, deletion errors and setup retries. |
+| [1.9.2](releases/1.9.2.md) | GitHub and npm on 2026-12-15 | [Maintenance changes](#192-maintenance-changes) for layout protection, deletion errors and setup retries. |
 
 ### Workspace and conversation controls
 
@@ -50,6 +50,8 @@ installed office to use the layout and guided setup fixes.
   the shared `qs` dependency. Tests now check both pointer capture requests and
   verify that retrying an old schedule creation after restart cannot dispatch
   a duplicate at journal capacity.
+- [#380](https://github.com/SweetSophia/openclaw-pixel-agents/pull/380) later
+  refreshed the Docker stages to Node 26.15.1 after the 1.9.2 release.
 - [#372](https://github.com/SweetSophia/openclaw-pixel-agents/pull/372) closed
   [#343](https://github.com/SweetSophia/openclaw-pixel-agents/issues/343).
   When a save fails because the destination or its parent changed,
