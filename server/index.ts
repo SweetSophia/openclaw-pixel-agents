@@ -459,8 +459,11 @@ export function pollSessions(runExecFile: typeof execFile = execFile): Promise<C
 
       try {
         const data = JSON.parse(stdout);
+        if (!Array.isArray(data?.sessions)) {
+          throw new TypeError("OpenClaw sessions JSON must contain a sessions array");
+        }
         resolve({
-          sessions: data.sessions || [],
+          sessions: data.sessions,
           count: data.count || 0,
         });
       } catch (parseErr) {
